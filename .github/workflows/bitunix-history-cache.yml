@@ -132,6 +132,15 @@ jobs:
           assert(bad.b.boundsAdjusted);assert.equal(bad.b.reportedLow,57.53);assert.equal(bad.b.l,57.51);
           assert.equal(TI.streamTail(base-1,step,new Map(),now).length,0);
           console.log('STREAM_TEST_OK late join, gap, rollover, REST reconciliation, wrong symbol, stale message, missing volume, OHLC bounds, empty stream');
+          const nearClose={...p.b,t:base,ts:base+step-1000};
+          const prefix=[{t:base-step,o:57,h:58,l:56,c:57,v:1}];
+          const next=TI.extendConfirmed(prefix,step,new Map([[base,nearClose]]),base+step);
+          assert.equal(next.added.length,1);
+          assert.equal(TI.extendConfirmed(prefix,step,new Map([[base,{...nearClose,ts:base+1000}]]),base+step).added.length,0);
+          assert.equal(TI.extendConfirmed(prefix,step,new Map([[base+step,{...nearClose,t:base+step,ts:base+2*step-1000}]]),base+2*step).added.length,0);
+          assert.equal(TI.reconcile([nearClose],new Map([[base,nearClose]]),step).different,0);
+          console.log('DYNAMIC_CORE_OK near-close prefix and gap guard');
+
           JS
       - name: Publish public market cache only
         run: |
