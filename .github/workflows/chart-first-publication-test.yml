@@ -1,0 +1,79 @@
+name: Chart-first offline collector publication test
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/chart-first-publication-test.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: market-data
+          path: source-cache
+      - name: Test exact staged publication step without pushing or fetching exchange data
+        run: |
+          python3 - <<'PY'
+          import pathlib,subprocess,tempfile,shutil,json,hashlib
+          src=pathlib.Path('source-cache').resolve()
+          repo=pathlib.Path('.').resolve()
+          workflow=(repo/'.github/workflows/bitunix-history-cache.yml').read_text()
+          original=workflow.split('      - name: Build bounded rolling history from collected data (no exchange requests)\n',1)[1].split('      - name: Publish public market cache only',1)[0].split('        run: |\n',1)[1]
+          script='\n'.join(l[10:] for l in original.splitlines())+'\n'
+          assert 'git show FETCH_HEAD:qa/rolling-cache.py' in script
+          assert 'git push' not in script
+          n=0
+          def check(label,cond):
+              global n
+              assert cond,label
+              n+=1;print('PASS '+label,flush=True)
+          def run(args,cwd,**kw):
+              return subprocess.run(args,cwd=cwd,check=True,text=True,capture_output=True,**kw).stdout
+          def hashes(p):
+              return {str(f.relative_to(p)):hashlib.sha256(f.read_bytes()).hexdigest() for f in p.rglob('*.json')}
+          with tempfile.TemporaryDirectory() as d:
+              p=pathlib.Path(d)
+              for k in ('market-history','market-depth'): shutil.copytree(src/k,p/k)
+              before={k:hashes(p/k) for k in ('market-history','market-depth')}
+              run(['git','init','-q'],p)
+              run(['git','config','user.email','test@example.invalid'],p)
+              run(['git','config','user.name','Local test'],p)
+              run(['git','add','.'],p);run(['git','commit','-qm','initial cache'],p)
+              # Reproduce FETCH_HEAD pointing to the candidate source commit, using local Git only.
+              run(['git','fetch','--no-tags',str(repo),'HEAD'],p)
+              def stage():
+                  return run(['bash','-e','-o','pipefail','-c',script],p)
+              def staged():
+                  return set(run(['git','diff','--cached','--name-only'],p).splitlines())
+              def validate():
+                  for s in ('BTCUSDT','SOLUSDT'):
+                      x=json.loads((p/'market-rolling'/(s+'.json')).read_text())
+                      y=json.loads((p/'market-history'/(s+'.json')).read_text())
+                      assert x['asof']==y['asof'] and x['symbol']==s
+                      assert len(x['frames']['1m']['data'])>=200
+                      assert len(x['frames']['5m']['data'])>=200
+              stage();validate()
+              check('only two new rolling files staged',staged()=={'market-rolling/BTCUSDT.json','market-rolling/SOLUSDT.json'})
+              check('legacy inputs unchanged',all(hashes(p/k)==v for k,v in before.items()))
+              run(['git','commit','-qm','rolling test'],p)
+              stage()
+              check('repeat run produces no change',not staged())
+              rolling=hashes(p/'market-rolling')
+              f=p/'market-history/SOLUSDT.json';raw=f.read_bytes();f.write_text('{}')
+              msg=stage()
+              check('bad SOL source emits optional warning','Rolling history rejected' in msg)
+              check('bad SOL source retains both rolling files',hashes(p/'market-rolling')==rolling)
+              check('bad SOL source stages no rolling changes',not staged())
+              f.write_bytes(raw)
+              f=p/'market-rolling/BTCUSDT.json';f.write_text('{}');broken=hashes(p/'market-rolling')
+              msg=stage()
+              check('bad previous rolling stays isolated','Rolling history rejected' in msg and hashes(p/'market-rolling')==broken and not staged())
+              run(['git','restore','market-rolling'],p)
+              stage();validate()
+              check('restored input recovers',hashes(p/'market-rolling')==rolling and not staged())
+              print('SUMMARY '+str(n)+' checks passed',flush=True)
+          PY
