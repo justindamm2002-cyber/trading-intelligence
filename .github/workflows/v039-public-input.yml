@@ -1,0 +1,47 @@
+name: V039 read-only public market input export
+on:
+  push:
+    branches: [v039-public-input-export]
+    paths: ['.github/workflows/v039-public-input.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Save official Cloudflare history and separate GitHub depth
+        run: |
+          mkdir -p public-input
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import crypto from 'node:crypto';
+          const manifest={};
+          const root='https://trading-intelligence-history.justindamm2002.workers.dev',origin='https://justindamm2002-cyber.github.io';
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          for(const symbol of ['SOLUSDT','BTCUSDT']){
+            for(const [kind,url] of [['fresh',root+'/history?symbol='+symbol],['depth','https://raw.githubusercontent.com/justindamm2002-cyber/trading-intelligence/market-data/market-depth/'+symbol+'.json']]){
+              let r,p;
+              for(let i=0;i<2;i++){
+                r=await fetch(url,{headers:{Origin:origin},signal:AbortSignal.timeout(20000)});
+                if(r.ok){p=await r.json();break}
+                await sleep(2000);
+              }
+              assert(r.ok&&p.symbol===symbol&&p.venue==='bitunix-futures-last');
+              const received=Date.now();assert(p.asof<=received+5000&&received-p.asof<(kind==='fresh'?60000:7200000));
+              const name=symbol+'-'+kind+'.json',body=JSON.stringify(p);
+              fs.writeFileSync('public-input/'+name,body);
+              manifest[name]={sha256:crypto.createHash('sha256').update(body).digest('hex'),url,received,asof:p.asof,counts:Object.fromEntries(Object.entries(p.frames).map(([k,v])=>[k,v.data.length]))};
+              console.log('PUBLIC_INPUT_OK',name,JSON.stringify(manifest[name]));
+              await sleep(1200);
+            }
+          }
+          fs.writeFileSync('public-input/manifest.json',JSON.stringify(manifest,null,2));
+          JS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v039-public-market-input
+          path: public-input/
+          retention-days: 1
