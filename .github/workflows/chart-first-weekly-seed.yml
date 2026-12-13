@@ -1,0 +1,54 @@
+name: Chart-first bounded weekly snapshot
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/chart-first-weekly-seed.yml']
+permissions:
+  contents: write
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch one official closed weekly page per symbol, stop on any rejection
+        run: |
+          python3 - <<'PY'
+          import json,pathlib,urllib.request,urllib.parse,urllib.error,time,math,hashlib
+          p=pathlib.Path('preview-data/market-rolling')
+          m=json.loads((p/'manifest.json').read_text())
+          step=604800000;offset=345600000
+          out={}
+          for s in ('BTCUSDT','SOLUSDT'):
+              asof=m['files'][s+'.json']['asof']
+              end=(asof-offset)//step*step+offset
+              q=urllib.parse.urlencode(dict(symbol=s,interval='1w',limit=200,type='LAST_PRICE',endTime=end))
+              time.sleep(2)
+              req=urllib.request.Request('https://fapi.bitunix.com/api/v1/futures/market/kline?'+q,headers={'User-Agent':'TI-Historical-Weekly-ReadOnly'})
+              try:
+                  with urllib.request.urlopen(req,timeout=10) as r: payload=json.loads(r.read(262145))
+              except urllib.error.HTTPError as e:
+                  raise SystemExit('STOP HTTP '+str(e.code))
+              assert payload.get('code')==0, 'STOP Bitunix code '+str(payload.get('code'))
+              a=sorted(payload['data'],key=lambda x:int(x['time']))
+              assert 60<=len(a)<=200 and int(a[-1]['time'])+step==end
+              for i,x in enumerate(a):
+                  t=int(x['time']);o,h,l,c,v=map(float,(x['open'],x['high'],x['low'],x['close'],x['baseVol']))
+                  assert (t-offset)%step==0 and t+step<=asof and (not i or t-int(a[i-1]['time'])==step)
+                  assert all(map(math.isfinite,(o,h,l,c,v))) and min(o,h,l,c)>0 and h>=l and v>=0 and x.get('type','LAST_PRICE')=='LAST_PRICE'
+              out[s]={'schema':'ti-weekly-snapshot-1','venue':'bitunix-futures-last','symbol':s,'asof':asof,'retrievedAt':int(time.time()*1000),'frame':{'code':0,'data':a}}
+              print('WEEKLY_OK',s,len(a),'end',end,flush=True)
+          dest=pathlib.Path('preview-data/weekly');dest.mkdir(exist_ok=True)
+          for s,x in out.items():
+              f=dest/(s+'.json');f.write_text(json.dumps(x,separators=(',',':'))+'\n')
+              print('HASH',s,hashlib.sha256(f.read_bytes()).hexdigest(),flush=True)
+          PY
+      - name: Publish only isolated weekly data
+        run: |
+          test "$GITHUB_REF" = refs/heads/chart-first-worker-integration
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add preview-data/weekly/BTCUSDT.json preview-data/weekly/SOLUSDT.json
+          git diff --cached --quiet && exit 0
+          git commit -m "Seed verified closed weekly candles for historical preview"
+          git push origin HEAD:refs/heads/chart-first-worker-integration
