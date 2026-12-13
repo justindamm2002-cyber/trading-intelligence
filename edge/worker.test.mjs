@@ -7,7 +7,7 @@ function fixture(step){const cut=Math.floor(now/step)*step;return {code:0,data:A
 let calls=0;
 const fetcher=async url=>{calls++;const u=new URL(url);assert.equal(u.origin,'https://fapi.bitunix.com');assert.equal(u.pathname,'/api/v1/futures/market/kline');assert.equal(u.searchParams.get('type'),'LAST_PRICE');return Response.json(fixture(steps[u.searchParams.get('interval')]))};
 const store=new Map(),cache={match:async k=>store.get(k.url)?.clone(),put:async(k,v)=>store.set(k.url,v.clone())};
-const handler=createHandler({fetcher,clock:()=>now,cache});
+const handler=createHandler({fetcher,clock:()=>now,cache,sleep:async()=>{}});
 const req=(path,method='GET',o=origin)=>new Request('https://example.test'+path,{method,headers:{Origin:o}});
 let r=await handler(req('/history?symbol=SOLUSDT'));assert.equal(r.status,200);assert.equal(r.headers.get('Access-Control-Allow-Origin'),origin);
 const p=await r.json();assert.equal(Object.keys(p.frames).length,6);assert.equal(p.asof,now);assert.equal(calls,6);
@@ -24,25 +24,35 @@ bad=fixture(60000);bad.data[0].baseVol='';assert.throws(()=>normalize(bad,60000,
 bad=fixture(60000);bad.data[0].low='57.1';assert.equal(normalize(bad,60000,now).boundsIssues,1);
 bad=fixture(60000);bad.data=bad.data.map(x=>({...x,time:x.time-600000}));assert.throws(()=>normalize(bad,60000,now),/Stale upstream/);
 bad=fixture(60000);bad.data.push({...bad.data.at(-1),close:'57.8'});assert.throws(()=>normalize(bad,60000,now),/Conflicting candle/);
-const failing=createHandler({fetcher:async()=>new Response('',{status:429}),clock:()=>now});assert.equal((await failing(req('/history?symbol=SOLUSDT'))).status,502);
+const failing=createHandler({fetcher:async()=>new Response('',{status:429}),clock:()=>now,sleep:async()=>{}});assert.equal((await failing(req('/history?symbol=SOLUSDT'))).status,502);
 console.log('EDGE_UNIT_OK same-venue six-frame pack, cache, origin/method/symbol/route restrictions, invalid/gap/stale/conflicting OHLC handling, upstream failure');
 
 let oldCalls=0;
 const historic=async url=>{
   const u=new URL(url),step=steps[u.searchParams.get('interval')],end=u.searchParams.get('endTime');
   const p=fixture(step),cut=end?Number(end):Math.floor(now/step)*step;
-  if(end)oldCalls++;
+  if(end&&Number(end)<Math.floor(now/step)*step)oldCalls++;
   p.data=p.data.map((b,i)=>({...b,time:cut-(200-i)*step}));
   return Response.json(p);
 };
-const deepHandler=createHandler({fetcher:historic,clock:()=>now,cache});
+const deepHandler=createHandler({fetcher:historic,clock:()=>now,cache,sleep:async()=>{}});
 let deep=await deepHandler(req('/history-depth?symbol=BTCUSDT'));
 assert.equal(deep.status,200);let d=await deep.json();
 assert.equal(d.depth,true);assert.equal(d.frames['1m'].data.length,800);assert.equal(d.frames['5m'].data.length,600);assert.equal(oldCalls,5);
 assert.deepEqual(d.depthWarnings,{});
 assert.equal((await deepHandler(req('/history-depth?symbol=BTCUSDT'))).status,200);assert.equal(oldCalls,5);
-const partial=createHandler({fetcher:async url=>new URL(url).searchParams.has('endTime')?Response.json({code:0,data:[]}):historic(url),clock:()=>now});
+const olderPage=url=>{const u=new URL(url),step=steps[u.searchParams.get('interval')];return Number(u.searchParams.get('endTime'))<Math.floor(now/step)*step};
+const partial=createHandler({fetcher:async url=>olderPage(url)?Response.json({code:0,data:[]}):historic(url),clock:()=>now,sleep:async()=>{}});
 deep=await partial(req('/history-depth?symbol=SOLUSDT'));assert.equal(deep.status,200);d=await deep.json();assert.equal(d.frames['1m'].data.length,200);assert.equal(d.frames['5m'].data.length,200);assert(Object.keys(d.depthWarnings).length===2);
-const gappy=createHandler({fetcher:async url=>{const r=await historic(url);const p=await r.json();if(new URL(url).searchParams.has('endTime'))p.data.pop();return Response.json(p)},clock:()=>now});
+const gappy=createHandler({fetcher:async url=>{const r=await historic(url);const p=await r.json();if(olderPage(url))p.data.pop();return Response.json(p)},clock:()=>now,sleep:async()=>{}});
 d=await (await gappy(req('/history-depth?symbol=SOLUSDT'))).json();assert.equal(d.frames['1m'].data.length,200);assert.equal(d.frames['5m'].data.length,200);
 console.log('DEPTH_UNIT_OK 800/600, independent cache, empty and nonadjacent backfill fail safe');
+
+let t=now,fetches=0;const framesStore=new Map(),frameCache={match:async k=>framesStore.get(k.url)?.clone(),put:async(k,v)=>framesStore.set(k.url,v.clone())};
+const cachedFrames=createHandler({clock:()=>t,cache:frameCache,sleep:async()=>{},fetcher:async url=>{fetches++;const u=new URL(url),step=steps[u.searchParams.get('interval')],end=Number(u.searchParams.get('endTime'));return Response.json({code:0,data:fixture(step).data.map((b,i)=>({...b,time:end-(200-i)*step}))})}});
+assert.equal((await cachedFrames(req('/history?symbol=BTCUSDT'))).status,200);assert.equal(fetches,6);
+t+=13000;assert.equal((await cachedFrames(req('/history?symbol=BTCUSDT'))).status,200);assert.equal(fetches,6);
+t+=30000;assert.equal((await cachedFrames(req('/history?symbol=BTCUSDT'))).status,200);assert.equal(fetches,7);
+let tries=0;const retry=createHandler({clock:()=>now,sleep:async()=>{},fetcher:async url=>{if(tries++===0)return Response.json({code:10006});return historic(url)}});
+assert.equal((await retry(req('/history?symbol=SOLUSDT'))).status,200);assert.equal(tries,7);
+console.log('RATE_CACHE_OK unchanged closed frames reused, new minute fetched alone, bounded 10006 retry');
