@@ -1,0 +1,34 @@
+name: Chart-first existing history failure detail
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/chart-first-history-detail.yml']
+permissions: {}
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Read existing history response
+        run: |
+          python3 - <<'PY'
+          import urllib.request,urllib.error,json,time
+          host='https://trading-intelligence-history.justindamm2002.workers.dev'
+          origin='https://justindamm2002-cyber.github.io'
+          for s in ('SOLUSDT','BTCUSDT'):
+              try:
+                  req=urllib.request.Request(host+'/history?symbol='+s,headers={'Origin':origin,'User-Agent':'Trading-Chart-ReadOnly-Diagnostic/1.0'})
+                  try: r=urllib.request.urlopen(req,timeout=22)
+                  except urllib.error.HTTPError as e: r=e
+                  body=r.read(800000)
+                  result={'symbol':s,'status':r.status,'version':r.headers.get('X-TI-Worker-Version')}
+                  try:
+                      p=json.loads(body)
+                      if r.status==200:
+                          result.update({'asof':p.get('asof'),'venue':p.get('venue'),'frames':{k:len(v.get('data',[])) for k,v in p.get('frames',{}).items()}})
+                      else: result.update({'error':str(p.get('error'))[:120],'detail':str(p.get('detail'))[:160]})
+                  except: result['non_json']=True
+                  print('DETAIL '+json.dumps(result),flush=True)
+              except Exception as e: print('DETAIL '+json.dumps({'symbol':s,'error':str(e)[:160]}),flush=True)
+              time.sleep(2)
+          PY
