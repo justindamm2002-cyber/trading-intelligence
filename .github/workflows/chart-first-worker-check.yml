@@ -1,0 +1,26 @@
+name: Chart-first worker integration check
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['edge/**','.github/workflows/chart-first-worker-check.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - run: node edge/test-kline-integration.mjs
+      - name: Read current production version without changing it
+        run: |
+          python3 - <<'PY'
+          import urllib.request,json
+          base='https://trading-intelligence-history.justindamm2002.workers.dev'
+          try:
+            req=urllib.request.Request(base+'/health',headers={'Origin':'https://justindamm2002-cyber.github.io'})
+            with urllib.request.urlopen(req,timeout=8) as r:
+              print('PRODUCTION_HEALTH',r.status,json.dumps(json.loads(r.read(4096))),r.headers.get('X-TI-Worker-Version'))
+          except Exception as e:
+            print('PRODUCTION_HEALTH_UNVERIFIED',str(e)[:200])
+          PY
