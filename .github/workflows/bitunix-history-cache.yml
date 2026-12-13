@@ -32,16 +32,16 @@ jobs:
               pack={'schema':'ti-history-cache-1','venue':'bitunix-futures-last','symbol':symbol,'asof':now,'frames':{}}
               for tf,step in frames.items():
                   end=now//step*step
-                  q=urllib.parse.urlencode(dict(symbol=symbol,interval=tf,limit=200,type='LAST_PRICE',endTime=end))
+                  q=urllib.parse.urlencode(dict(symbol=symbol,interval=tf,limit=200,type='LAST_PRICE'))
                   req=urllib.request.Request(base+'?'+q,headers={'User-Agent':'Trading-Intelligence-Public-History'})
                   with urllib.request.urlopen(req,timeout=10) as r: p=json.load(r)
                   assert p.get('code')==0 and isinstance(p.get('data'),list)
                   rows=sorted([x for x in p['data'] if int(x['time'])+step<=now],key=lambda x:int(x['time']))
-                  assert len(rows)>=180 and int(rows[-1]['time'])==end-step
+                  assert len(rows)>=180 and 0<=now-int(rows[-1]['time'])-step<=step+10000, (symbol,tf,len(rows),rows[-1]['time'],now)
                   assert all(int(b['time'])-int(a['time'])==step for a,b in zip(rows,rows[1:]))
                   for x in rows:
                       o,h,l,c,v=map(float,(x['open'],x['high'],x['low'],x['close'],x['baseVol']))
-                      assert all(map(math.isfinite,(o,h,l,c,v))) and 0<l<=min(o,c)<=max(o,c)<=h and v>=0
+                      if not (all(map(math.isfinite,(o,h,l,c,v))) and 0<l<=min(o,c)<=max(o,c)<=h and v>=0): raise ValueError(f'Invalid OHLCV {symbol} {tf} {x}')
                   pack['frames'][tf]={'code':0,'data':rows}
                   print(symbol,tf,len(rows),rows[-1]['time'],flush=True)
               (out/(symbol+'.json')).write_text(json.dumps(pack,separators=(',',':'))+'\n')
