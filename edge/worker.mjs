@@ -28,27 +28,42 @@ export function createHandler({fetcher=fetch,clock=Date.now,cache=null}={}){
   return async request=>{
     const url=new URL(request.url),o=request.headers.get('Origin');
     if(o&&o!==origin)return response({error:'Origin not allowed'},403);
-    if(url.pathname!=='/history')return response({error:'Not found'},404);
+    if(!['/history','/history-depth'].includes(url.pathname))return response({error:'Not found'},404);
     if(request.method==='OPTIONS')return new Response(null,{status:204,headers});
     if(request.method!=='GET')return response({error:'Read-only GET'},405);
     const symbol=url.searchParams.get('symbol');
     if(!symbols.has(symbol)||[...url.searchParams.keys()].some(k=>k!=='symbol')||url.searchParams.getAll('symbol').length!==1)return response({error:'Unsupported request'},400);
-    const asof=clock(),key=new Request(url.origin+'/history?symbol='+symbol);
+    const asof=clock(),deep=url.pathname==='/history-depth',key=new Request(url.origin+url.pathname+'?symbol='+symbol);
     try{
       const cached=cache?await cache.match(key):null;
       if(cached){
         const p=await cached.json();
-        if(p.schema==='ti-history-cache-1'&&p.symbol===symbol&&p.venue==='bitunix-futures-last'&&p.asof<=asof&&asof-p.asof<12000)return response(p);
+        if(p.schema==='ti-history-cache-1'&&p.symbol===symbol&&p.venue==='bitunix-futures-last'&&p.asof<=asof&&asof-p.asof<(deep?90000:12000)&&(!deep||p.depth===true))return response(p);
       }
-      const result={schema:'ti-history-cache-1',venue:'bitunix-futures-last',symbol,asof,frames:{},boundsIssues:{}};
-      await Promise.all(Object.entries(intervals).map(async ([tf,step])=>{
+      const result={schema:'ti-history-cache-1',venue:'bitunix-futures-last',symbol,asof,frames:{},boundsIssues:{},...(deep?{depth:true,depthWarnings:{}}:{})};
+      await Promise.all(Object.entries(intervals).filter(([tf])=>!deep||tf==='1m'||tf==='5m').map(async ([tf,step])=>{
         const q=new URLSearchParams({symbol,interval:tf,limit:'200',type:'LAST_PRICE'});
         const r=await fetcher(upstream+'?'+q,{method:'GET',redirect:'manual',headers:{Accept:'application/json'},signal:AbortSignal.timeout(8000)});
         if(!r.ok)throw Error('Upstream HTTP '+r.status);
         const p=normalize(await r.json(),step,asof);
-        result.frames[tf]={code:0,data:p.data};result.boundsIssues[tf]=p.boundsIssues;
+        let rows=p.data;
+        if(deep){
+          const target=tf==='1m'?800:600;
+          // Backfill only an adjacent validated page; never let older failures destroy fresh history.
+          for(let page=0;page<(tf==='1m'?3:2)&&rows.length<target;page++){
+            try{
+              const end=Number(rows[0].time),oldQ=new URLSearchParams({symbol,interval:tf,limit:'200',type:'LAST_PRICE',endTime:String(end)});
+              const oldR=await fetcher(upstream+'?'+oldQ,{method:'GET',redirect:'manual',headers:{Accept:'application/json'},signal:AbortSignal.timeout(2200)});
+              if(!oldR.ok)throw Error('HTTP '+oldR.status);
+              const older=normalize(await oldR.json(),step,end).data;
+              if(Number(older.at(-1).time)+step!==end)throw Error('Nonadjacent history');
+              rows=older.concat(rows).slice(-target);
+            }catch(e){result.depthWarnings[tf]=String(e.message).slice(0,100);break}
+          }
+        }
+        result.frames[tf]={code:0,data:rows};result.boundsIssues[tf]=rows.filter(x=>+x.low>Math.min(+x.open,+x.close)||+x.high<Math.max(+x.open,+x.close)).length;
       }));
-      if(cache){try{await cache.put(key,response(result,200,{'Cache-Control':'public, max-age=12'}))}catch{}}
+      if(cache){try{await cache.put(key,response(result,200,{'Cache-Control':'public, max-age='+(deep?90:12)}))}catch{}}
       return response(result);
     }catch(e){return response({error:'Bitunix history unavailable or invalid',detail:String(e.message).slice(0,120)},502)}
   };
