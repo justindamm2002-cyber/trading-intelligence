@@ -27,7 +27,15 @@ await test('canonical cache reuse',async()=>{const n=calls;const rev='/kline?'+q
 await test('weekly offset and short final page',async()=>{const r=await handler(req('/kline?symbol=SOLUSDT&interval=1w&endTime=1796601600000&limit=43'));assert.equal(r.status,200);assert.equal((await r.json()).data.length,43)});
 await test('validation rejects requests without upstream calls',async()=>{const n=calls;for(const x of [q+'&symbol=SOLUSDT',q+'&url=https://example.com',q.replace('BTCUSDT','ETHUSDT'),q.replace('1m','1M'),q.replace('200&','201&'),q.replace('LAST_PRICE','MARK_PRICE'),q.replace('1797195720000','1797195720001')])assert.equal((await handler(req(x))).status,400);assert.equal((await handler(req(q,{}))).status,403);assert.equal((await handler(req(q,{Origin:origin},'POST'))).status,405);assert.equal(n,calls)});
 await new Promise(r=>setTimeout(r,1100));
-await test('upstream 429 no retry',async()=>{mode='429';const n=calls;assert.equal((await handler(req(q.replace('BTCUSDT','SOLUSDT')))).status,429);assert.equal(calls,n+1)});
 await test('bad and oversized payload',async()=>{mode='bad';assert.equal((await handler(req(q.replace('BTCUSDT','SOLUSDT')))).status,502);mode='big';assert.equal((await handler(req(q.replace('BTCUSDT','SOLUSDT')))).status,502)});
-await test('per isolate budget',async()=>{mode='ok';let r=await handler(req(q.replace('BTCUSDT','SOLUSDT')));assert.equal(r.status,200);const n=calls;r=await handler(req(q.replace('endTime=1797195720000','endTime=1797195660000')));assert.equal(r.status,429);assert.equal(calls,n)});
+await test('per isolate budget',async()=>{mode='ok';assert.equal((await handler(req(q.replace('BTCUSDT','SOLUSDT')))).status,200);assert.equal((await handler(req(q.replace('endTime=1797195720000','endTime=1797195660000')))).status,200);const n=calls;const r=await handler(req(q.replace('endTime=1797195720000','endTime=1797195600000')));assert.equal(r.status,429);assert.equal(calls,n)});
+for(const code of [429,10005,10006]){
+ await test('rate limit '+code+' cooldown without extra upstream calls',async()=>{
+   const {handleKline}=await import('./proxy-kline.mjs?test='+code);
+   let count=0;const f=async (url,options)=>{count++;assert.equal(options.redirect,'manual');return code===429?new Response('',{status:429}):new Response(JSON.stringify({code,msg:'too many requests'}))};
+   const r=await handleKline(req(q),f,null,now);assert.equal(r.status,429);assert.equal(r.headers.get('Retry-After'),'30');
+   const r2=await handleKline(req(q.replace('BTCUSDT','SOLUSDT')),f,null,now);assert.equal(r2.status,429);assert.equal(count,1);
+ });
+}
+await test('upstream redirect refused',async()=>{const {handleKline}=await import('./proxy-kline.mjs?redirect');const r=await handleKline(req(q),async(u,o)=>{assert.equal(o.redirect,'manual');return new Response('',{status:302,headers:{Location:'https://example.com'}})},null,now);assert.equal(r.status,502)});
 console.log('SUMMARY '+checks+' checks passed');
