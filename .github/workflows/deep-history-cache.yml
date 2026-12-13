@@ -1,0 +1,33 @@
+name: Bitunix optional deep history cache
+on:
+  push:
+    branches: [main, livebridge-06-cache-depth]
+    paths: ['qa/deep-cache.py','.github/workflows/deep-history-cache.yml']
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: bitunix-public-history-cache
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: market-data
+          path: market-output
+      - run: python qa/deep-cache.py market-output/market-depth
+      - name: Publish only from main
+        if: github.ref == 'refs/heads/main'
+        working-directory: market-output
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add market-depth/SOLUSDT.json market-depth/BTCUSDT.json
+          git diff --cached --quiet || git commit -m "Refresh optional Bitunix history depth"
+          git push origin HEAD:market-data
