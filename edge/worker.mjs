@@ -4,7 +4,7 @@ const origin='https://justindamm2002-cyber.github.io';
 const symbols=new Set(['BTCUSDT','SOLUSDT']);
 const intervals={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000};
 const upstream='https://fapi.bitunix.com/api/v1/futures/market/kline';
-const headers={'Content-Type':'application/json; charset=utf-8','Access-Control-Allow-Origin':origin,'Vary':'Origin','Access-Control-Allow-Methods':'GET, OPTIONS','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
+const headers={'X-TI-Worker-Version':'06.4','Content-Type':'application/json; charset=utf-8','Access-Control-Allow-Origin':origin,'Vary':'Origin','Access-Control-Allow-Methods':'GET, OPTIONS','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 const response=(body,status=200,extra={})=>new Response(JSON.stringify(body),{status,headers:{...headers,...extra}});
 function numeric(v){if(v===null||v===undefined||v==='')throw Error('Missing number');const n=Number(v);if(!Number.isFinite(n))throw Error('Invalid number');return n}
 export function normalize(payload,step,now){
@@ -28,6 +28,7 @@ export function createHandler({fetcher=fetch,clock=Date.now,cache=null,sleep=ms=
   return async request=>{
     const url=new URL(request.url),o=request.headers.get('Origin');
     if(o&&o!==origin)return response({error:'Origin not allowed'},403);
+    if(url.pathname==='/health'&&request.method==='GET')return response({version:'06.4',service:'bitunix-public-history',depth:'paced-optional'});
     if(!['/history','/history-depth'].includes(url.pathname))return response({error:'Not found'},404);
     if(request.method==='OPTIONS')return new Response(null,{status:204,headers});
     if(request.method!=='GET')return response({error:'Read-only GET'},405);
