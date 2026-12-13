@@ -38,11 +38,21 @@ jobs:
             assert.match(await p.locator('#liveStatus').innerText(),/NICHT LIVE/);
             assert.equal(await p.locator('#candleClock').isVisible(),false);
             assert.equal(await p.evaluate("data.frames['5m'].bars.length"),604);
-            assert.equal(await p.evaluate("Object.keys(data.frames).length"),8);
-            for(const tf of ['1m','3m','5m','10m','15m','1h','4h','1d']){
-              await p.evaluate(t=>{tab(t);render()},tf);
-              assert.equal(await p.evaluate('tf'),tf);
+            assert.equal(await p.evaluate("Object.keys(data.frames).length"),9);
+            async function verify(symbol){
+              for(const t of ['1m','3m','5m','10m','15m','1h','4h','1d','1w']){
+                await p.locator('#tabs button[data-tf="'+t+'"]').click();
+                assert.equal(await p.evaluate('tf'),t);
+                const result=await p.evaluate(()=>{
+                  const f=data.frames[tf],a=f.bars.map(b=>b.c),last=f.bars.at(-1),ema=n=>a.slice(1).reduce((v,x)=>v+(x-v)*2/(n+1),a[0]);
+                  const rsi=n=>{let g=0,l=0;for(let i=1;i<=n;i++){g+=Math.max(0,a[i]-a[i-1]);l+=Math.max(0,a[i-1]-a[i])}g/=n;l/=n;for(let i=n+1;i<a.length;i++){g=(g*(n-1)+Math.max(0,a[i]-a[i-1]))/n;l=(l*(n-1)+Math.max(0,a[i-1]-a[i]))/n}return l?100-100/(1+g/l):g?100:50};
+                  const same=(x,y)=>Number.isFinite(x)&&Math.abs(x-y)<1e-8*Math.max(1,Math.abs(y));
+                  return {symbol:data.symbol,tf,n:f.bars.length,grid:f.bars.every((b,i)=>!i||b.t-f.bars[i-1].t===f.step),ema:[21,50,200].every(n=>same(last['ema'+n],ema(n))),rsi:[6,12,24].every(n=>same(last['rsi'+n],rsi(n))),week:tf!=='1w'||f.bars.every(b=>(b.t-345600000)%604800000===0),closed:f.end<data.asof};
+                });
+                assert(result.symbol===symbol&&result.grid&&result.ema&&result.rsi&&result.week&&result.closed,JSON.stringify(result));console.log('INDICATORS_OK '+JSON.stringify(result));
+              }
             }
+            await verify('SOLUSDT');
             await p.evaluate("tab('1m');zoomTo(40);offset=30;render()");
             assert.equal(await p.evaluate('offset'),30);
             await p.locator('#market').selectOption('BTCUSDT');
@@ -50,9 +60,10 @@ jobs:
             assert.equal(await p.evaluate("data.frames['1m'].bars.length"),821);
             assert.equal(await p.evaluate("data.asof"),1797198255127);
             assert.equal(await p.evaluate("offset"),0);
+            await verify('BTCUSDT');
             assert.match(await p.locator('#liveStatus').innerText(),/NICHT LIVE/);
             assert.equal(sockets.length,0);assert.equal(external.length,0,JSON.stringify(external));assert.equal(errors.length,0,JSON.stringify(errors));
-            console.log('REAL_SNAPSHOT_BROWSER_OK SOL/BTC 821/604, 8 TF, fixed timestamp, historical label, no live countdown, navigation, symbol change, no exchange calls, no JS errors');
+            console.log('REAL_SNAPSHOT_BROWSER_OK SOL/BTC 821/604, 9 TF, fixed timestamp, historical label, no live countdown, navigation, symbol change, no exchange calls, no JS errors');
           }finally{await b.close()}
           JS
       - name: Report actual preview deployment state without market calls
