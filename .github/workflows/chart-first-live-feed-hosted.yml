@@ -1,0 +1,54 @@
+name: Chart-first actual live candle feed (read-only)
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/chart-first-live-feed-hosted.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --prefix /tmp/ti-qa playwright --no-audit --no-fund
+      - name: Observe actual Bitunix live candles with original historical cutoffs
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          import {createRequire} from 'node:module';
+          import {livePreviewResponse} from './edge/live-preview.mjs';
+          import {previewResponse} from './edge/preview-page.mjs';
+          const {chromium}=createRequire(import.meta.url)('/tmp/ti-qa/node_modules/playwright');
+          const host='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev',url=host+'/chart-live-preview/';
+          const sha=html=>createHash('sha256').update(html).digest('hex');
+          let r;for(let i=0;i<5;i++){r=await fetch(url,{signal:AbortSignal.timeout(8000)});if(r.headers.get('X-TI-Preview')==='live-separate-feed-test7')break;await new Promise(r=>setTimeout(r,5000))}
+          assert.equal(r.headers.get('X-TI-Preview'),'live-separate-feed-test7');assert.equal(sha(await r.text()),sha(await livePreviewResponse(new Request(url)).text()));
+          const historical=await fetch(host+'/chart-preview/',{signal:AbortSignal.timeout(8000)});
+          assert.equal(sha(await historical.text()),sha(await previewResponse(new Request(host+'/chart-preview/')).text()));
+          console.log('LIVE_FEED_DEPLOYMENT_OK historical unchanged');
+          const b=await chromium.launch({channel:'chrome',headless:true,args:['--no-sandbox']});
+          try{
+            const p=await b.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
+            const errors=[],blocked=[],reads=[],messages=new Map();let sockets=0;
+            p.on('pageerror',e=>errors.push(e.message));p.on('websocket',s=>{if(s.url()!=='wss://fapi.bitunix.com/public/')return;sockets++;s.on('framereceived',m=>{try{const d=JSON.parse(m.payload);if(d.symbol&&d.ch?.startsWith('market_kline_')){const k=d.symbol+':'+d.ch;const a=messages.get(k)??[];a.push({ts:+d.ts,c:+d.data.c});messages.set(k,a)}}catch{}})});
+            await p.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin===host&&u.pathname!=='/kline'&&!u.pathname.startsWith('/history'))return r.continue();if(u.origin==='https://raw.githubusercontent.com'&&/\/market-(rolling|history|depth)\/(BTCUSDT|SOLUSDT)\.json$/.test(u.pathname)){reads.push(u.pathname);return r.continue()}blocked.push(u.href);return r.abort()});
+            await p.goto(url+'?live=1',{waitUntil:'domcontentloaded'});
+            for(const s of ['SOLUSDT','BTCUSDT']){
+              if(s==='BTCUSDT')await p.locator('#market').selectOption(s);
+              await p.waitForFunction(s=>data.symbol===s&&Object.keys(data.frames).length===9&&$('liveContent').style.display!=='none'&&$('liveQuote').textContent.includes(s),s,{timeout:20000});
+              await p.locator('#tabs button[data-tf="1m"]').click();
+              await p.waitForFunction("document.querySelector('#chart [data-live-candle]')",{},{timeout:20000});
+              await p.waitForTimeout(3200);
+              const f=await p.evaluate(()=>{const f=data.frames['1m'],tail=(data.displayOnly?data.displayStreamBars:data.streamBars)?.['1m']??[];return {symbol:data.symbol,tf,restEnd:(f.restEnd??f.end)+1,end:f.end+1,stale:!$('staleBanner').hidden,clock:!$('candleClock').hidden,displayOnly:!!data.displayOnly,displayQuote:data.displayOnly?data.displayQuote:data.liveQuote,analysisQuote:data.liveQuote,live:tail.filter(x=>!x.gap).map(x=>({t:x.t,ts:x.ts,c:x.c,provisional:x.provisional})),gaps:tail.filter(x=>x.gap).map(x=>({t:x.t,span:x.gapSpan??1})),rendered:document.querySelectorAll('#chart [data-live-candle]').length,status:$('liveStatus').textContent,price:$('price').textContent,indicator:$('indicatorTime').textContent,now:Date.now()}});
+              const m=messages.get(s+':market_kline_1min')??[];assert(m.length>=2);assert(f.live.length>=1&&f.rendered>=1);
+              for(const x of f.live)assert(m.some(z=>z.ts===x.ts&&z.c===x.c),'displayed live candle must match actual socket observation');
+              assert(f.now-m.at(-1).ts<15000);
+              if(f.stale){assert(f.displayOnly&&f.analysisQuote===null&&!f.clock);assert.match(f.indicator,/HISTORISCHER/);assert.match(f.price,/Live-Kurs/);}
+              console.log('ACTUAL_LIVE_CANDLES '+JSON.stringify({...f,received1m:m.length,changedCloses:new Set(m.map(x=>x.c)).size}));
+            }
+            assert.equal(blocked.length,0,JSON.stringify(blocked));assert.equal(errors.length,0,JSON.stringify(errors));assert(sockets>=2);
+            console.log('ACTUAL_LIVE_FEED_OK '+JSON.stringify({sockets,reads:reads.length,exchangeRestRequests:0,errors:0}));
+          }finally{await b.close()}
+          JS
