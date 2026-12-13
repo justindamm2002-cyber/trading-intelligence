@@ -87,3 +87,5 @@ jobs:
           path: research-capture/
           if-no-files-found: error
           retention-days: 7
+
+# Original-engine private bridge acceptance capture; manual one-off, no deployment.
