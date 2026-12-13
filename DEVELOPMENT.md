@@ -19,3 +19,9 @@ Goal: personal human-in-the-loop analyst, not execution software. Top-down BTC/S
 - Higher native frames still 200 rows; derived 3m/10m ~266/299 when full prefix. EMA200 short warmup flagged. Relevance ranking/structure/divergences are descriptive heuristics; no prediction accuracy claim. WS near-close observations remain provisional.
 - User-device acceptance of 08.7 zone interaction and longer live WS/REST parity remain open. No V0.39 work initiated.
 - Next: mobile acceptance and prospective longer monitoring of freshness, rate errors, reconciliation. V0.39 only after agreed gate; connect original private research engines, analyst annotations and external context, not a trading bot. V0.40 timestamped learning/evaluation records; V0.41 independent quality; V1.0 only after acceptance.
+
+## Final V0.38 milestone — 08.8
+- User accepted 08.7 mobile dashboard and reported no observed missing data during practical check on 2026-12-13. This is a practical acceptance, not a long-term reliability guarantee.
+- Added candle interval countdown directly under price, all eight timeframes, device clock UTC boundaries, hours/minutes/seconds, last ten seconds highlighted. Not a REST close confirmation. Hidden in historical view and when feed unavailable. No additional network traffic.
+- Browser regression 49112499764 passed including exact boundary math, time frame switching, timer updates and historical visibility. Earlier 49112312771 failed obsolete text assertion; 49112401226 failed one-second display sampling assertion. Updated the test to allow <=1s display sampling while preserving exact boundary checks.
+- LiveBridge 06/07/08 milestone accepted; prior data-quality and long-term monitoring limitations remain. V0.39 private research integration now begins separately, never publish original private research or account fee data to this public site. No live trading release.
