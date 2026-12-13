@@ -168,6 +168,42 @@ jobs:
               assert((await p3.locator('#feedLog').textContent()).includes('GitHub-Ersatz'));
               assert.deepEqual(err3,[]);
               console.log('EDGE_FALLBACK_OK valid endpoint and wrong-symbol fallback; MOMENTUM_GESTURE_OK');
+              // No stream at all, duplicates and incomplete slots must not hide missing closed candles.
+              const cover=await p3.evaluate(()=>{
+                const f={step:60000,end:59999,restEnd:59999};
+                return [TI.coverage(f,[],240001),TI.coverage(f,[{t:60000},{t:60000},{t:180000,gap:true},{t:240000}],240001),TI.coverage({...f,end:119999},[{t:120000},{t:180000}],240001),TI.coverage(f,[],60001)];
+              });
+              assert.deepEqual(cover,[{missing:3,analysisBehind:3,restPending:3},{missing:2,analysisBehind:3,restPending:3},{missing:0,analysisBehind:2,restPending:3},{missing:0,analysisBehind:0,restPending:0}]);
+              // Use older and newer prefixes of the SAME real exchange fixture, no synthetic OHLC.
+              const cutoff=Math.floor(pack.asof/60000)*60000-4*60000;
+              const oldPack={...pack,asof:cutoff,frames:Object.fromEntries(Object.entries(pack.frames).map(([t,f])=>[t,{...f,data:f.data.filter(b=>Number(b.time)+TI.native[t]<=cutoff)}]))};
+              const p4=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+              const err4=[];p4.on('pageerror',e=>err4.push(e.message));let edgeReady=false,attempts=0;
+              await p4.route('**/edge-config.json',r=>r.fulfill({contentType:'application/json',body:JSON.stringify({endpoint:'https://ti-test.workers.dev'})}));
+              await p4.route('https://ti-test.workers.dev/**',r=>{attempts++;return r.fulfill({contentType:'application/json',body:JSON.stringify(edgeReady?pack:{error:'temporarily unavailable'}),status:edgeReady?200:502})});
+              await p4.route('https://raw.githubusercontent.com/**',r=>r.fulfill({contentType:'application/json',body:JSON.stringify(oldPack)}));
+              await p4.routeWebSocket('wss://fapi.bitunix.com/public/',()=>{});
+              await p4.clock.install({time:new Date(pack.asof+1000)});
+              await p4.goto('http://127.0.0.1:'+server.address().port+'/');
+              await p4.waitForFunction(()=>data.source.includes('GitHub-Servercache')&&document.querySelector('#liveContent').style.display!=='none');
+              await p4.locator('#tabs button[data-tf="1m"]').click();
+              await p4.clock.runFor(1000);
+              assert((await p4.locator('#time').innerText()).includes('fehlende Intervalle'));
+              assert((await p4.locator('#feedShort').innerText()).includes('GitHub-Ersatz'));
+              const oldEnd=await p4.evaluate(()=>data.frames['1m'].end);
+              for(const t of ['3m','10m','15m','1m'])await p4.locator('#tabs button[data-tf="'+t+'"]').click();
+              assert.equal(attempts,1);
+              edgeReady=true;await p4.clock.fastForward(11000);
+              await p4.waitForFunction(()=>data.source.includes('Datenserver'));
+              assert(await p4.evaluate(()=>data.frames['1m'].end)>oldEnd);
+              assert((await p4.locator('#feedShort').innerText()).includes('Cloudflare'));
+              for(const t of ['1m','3m','5m','10m','15m','1h','4h','1d']){
+                await p4.locator('#tabs button[data-tf="'+t+'"]').click();
+                const c=await p4.evaluate(()=>TI.coverage(data.frames[tf],data.streamBars?.[tf]??[],Date.now()));
+                assert(c.missing<=1&&c.restPending<=1,JSON.stringify({t,c}));
+              }
+              assert(attempts<=3);assert.deepEqual(err4,[]);
+              console.log('GAP_RECOVERY_OK silent stream detected, rapid tabs throttled, real history backfill, eight timeframes and source visibility');
               console.log('DYNAMIC_OK contiguous update, gap freeze, current/early/invalid rejection, reconciliation, dashboard timestamps, expanded chart, gesture toggle');
               console.log('BROWSER_OK eight tabs, focus/details, HTF, ranking, live minute rollover and reload retention; 390px mobile; simulated WebSocket, real REST history');
             }finally{if(browser)await browser.close();server.close()}
