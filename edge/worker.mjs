@@ -43,7 +43,7 @@ export function createHandler({fetcher=fetch,clock=Date.now,cache=null}={}){
       const result={schema:'ti-history-cache-1',venue:'bitunix-futures-last',symbol,asof,frames:{},boundsIssues:{}};
       await Promise.all(Object.entries(intervals).map(async ([tf,step])=>{
         const q=new URLSearchParams({symbol,interval:tf,limit:'200',type:'LAST_PRICE'});
-        const r=await fetcher(upstream+'?'+q,{method:'GET',redirect:'error',headers:{Accept:'application/json'},signal:AbortSignal.timeout(8000)});
+        const r=await fetcher(upstream+'?'+q,{method:'GET',redirect:'manual',headers:{Accept:'application/json'},signal:AbortSignal.timeout(8000)});
         if(!r.ok)throw Error('Upstream HTTP '+r.status);
         const p=normalize(await r.json(),step,asof);
         result.frames[tf]={code:0,data:p.data};result.boundsIssues[tf]=p.boundsIssues;
