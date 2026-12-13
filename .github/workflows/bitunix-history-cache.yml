@@ -49,6 +49,41 @@ jobs:
                   print(symbol,tf,len(rows),rows[-1]['time'],'OHLC bounds issues',issues,flush=True)
               (out/(symbol+'.json')).write_text(json.dumps(pack,separators=(',',':'))+'\n')
           PY
+      - name: Validate website scripts and actual history calculations
+        shell: bash
+        run: |
+          git fetch --depth=1 origin main
+          git show FETCH_HEAD:index.html > /tmp/ti-index.html
+          node <<'JS'
+          const fs=require('fs'),vm=require('vm'),assert=require('assert');
+          const html=fs.readFileSync('/tmp/ti-index.html','utf8');
+          const scripts=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(x=>x[1]);
+          assert(scripts.length>=2);
+          for(const s of scripts)new vm.Script(s);
+          const code=scripts.find(s=>s.includes('const TI ='));
+          const start=code.indexOf('const TI ='),end=code.indexOf('/* Runs inside',start);
+          assert(start>=0&&end>start);
+          const moduleObj={exports:{}};
+          new Function('module',code.slice(start,end))(moduleObj);
+          const TI=moduleObj.exports;
+          for(const symbol of ['SOLUSDT','BTCUSDT']){
+            const p=JSON.parse(fs.readFileSync('market-history/'+symbol+'.json','utf8'));
+            const a={};
+            for(const [t,step] of Object.entries(TI.native)){
+              a[t]=TI.decode(p.frames[t],step,p.asof);
+              assert.equal(a[t].filter(b=>b.boundsAdjusted).length,p.boundsIssues[t]);
+              for(const b of a[t])assert(b.l<=Math.min(b.o,b.c)&&b.h>=Math.max(b.o,b.c));
+            }
+            a['3m']=TI.aggregate(a['1m'],3,60000);
+            a['10m']=TI.aggregate(a['5m'],2,300000);
+            for(const [t,rows] of Object.entries(a)){
+              const frame=TI.frame(rows,TI.native[t]??(t==='3m'?180000:600000));
+              assert.equal(frame.bars.length,40);
+              assert(Number.isFinite(frame.rsi)&&Number.isFinite(frame.profile.poc)&&frame.atr>0);
+              console.log('CHART_OK',symbol,t,rows.length,'close',frame.bars.at(-1).c);
+            }
+          }
+          JS
       - name: Publish public market cache only
         run: |
           git config user.name "github-actions[bot]"
