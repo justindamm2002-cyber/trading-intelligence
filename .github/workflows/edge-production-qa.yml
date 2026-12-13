@@ -1,0 +1,55 @@
+name: Cloudflare production endpoint acceptance
+on:
+  push:
+    paths:
+      - '.github/workflows/edge-production-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify deployed Worker, real Bitunix candles and CORS
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const origin='https://justindamm2002-cyber.github.io';
+          const url='https://trading-intelligence-history.justindamm2002.workers.dev/history';
+          const steps={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000};
+          for(const symbol of ['SOLUSDT','BTCUSDT']){
+            const start=Date.now();
+            const r=await fetch(url+'?symbol='+symbol,{headers:{Origin:origin},signal:AbortSignal.timeout(20000)});
+            const body=await r.text();
+            console.log('EDGE_HTTP',symbol,r.status,Date.now()-start,'ms',r.headers.get('access-control-allow-origin'));
+            assert.equal(r.status,200,body.slice(0,400));
+            assert.equal(r.headers.get('access-control-allow-origin'),origin);
+            const p=JSON.parse(body);
+            assert.equal(p.schema,'ti-history-cache-1');assert.equal(p.venue,'bitunix-futures-last');assert.equal(p.symbol,symbol);
+            assert(p.asof<=Date.now()+5000&&Date.now()-p.asof<60000);
+            assert.equal(Object.keys(p.frames).length,6);
+            let total=0;
+            for(const [tf,step] of Object.entries(steps)){
+              const rows=p.frames[tf].data;assert(rows.length>=180);
+              assert(rows.every((x,i)=>Number(x.time)%step===0&&Number(x.time)+step<=p.asof&&(!i||Number(x.time)-Number(rows[i-1].time)===step)));
+              assert(rows.every(x=>['open','high','low','close','baseVol'].every(k=>x[k]!==null&&x[k]!==''&&Number.isFinite(Number(x[k])))));
+              const end=Number(rows.at(-1).time)+step;
+              assert(p.asof-end<=step+10000);
+              total+=rows.length;
+              console.log('EDGE_FRAME_OK',symbol,tf,rows.length,new Date(end).toISOString(),'lag_ms',Date.now()-end,'bounds',p.boundsIssues[tf]);
+            }
+            const direct=await fetch('https://fapi.bitunix.com/api/v1/futures/market/kline?'+new URLSearchParams({symbol,interval:'1m',limit:'20',type:'LAST_PRICE'}),{signal:AbortSignal.timeout(15000)});
+            assert(direct.ok);const d=await direct.json();assert.equal(d.code,0);
+            const official=new Map(d.data.map(x=>[Number(x.time),x]));
+            const overlap=p.frames['1m'].data.filter(x=>official.has(Number(x.time))&&Number(x.time)+60000<=p.asof-60000);
+            assert(overlap.length>=10);
+            for(const x of overlap){const y=official.get(Number(x.time));for(const k of ['open','high','low','close','baseVol'])assert.equal(Number(x[k]),Number(y[k]),symbol+' '+k+' '+x.time)}
+            console.log('EDGE_PRODUCTION_OK',symbol,total,'rows',overlap.length,'official 1m matches');
+          }
+          for(const [suffix,opts,status] of [['?symbol=ETHUSDT',{},400],['?symbol=SOLUSDT',{method:'POST'},405],['?symbol=SOLUSDT',{headers:{Origin:'https://example.invalid'}},403]]){
+            const r=await fetch(url+suffix,{...opts,signal:AbortSignal.timeout(10000)});assert.equal(r.status,status);
+          }
+          console.log('EDGE_RESTRICTIONS_OK');
+          JS
