@@ -38,4 +38,29 @@ for(const code of [429,10005,10006]){
  });
 }
 await test('upstream redirect refused',async()=>{const {handleKline}=await import('./proxy-kline.mjs?redirect');const r=await handleKline(req(q),async(u,o)=>{assert.equal(o.redirect,'manual');return new Response('',{status:302,headers:{Location:'https://example.com'}})},null,now);assert.equal(r.status,502)});
+await test('repeated 429 exponential cooldown, upstream Retry-After and success reset',async()=>{
+ const {handleKline}=await import('./proxy-kline.mjs?backoff');
+ const realNow=Date.now;let time=now,calls=0,kind='429';
+ Date.now=()=>time;
+ const f=async()=>{calls++;return kind==='ok'?new Response(JSON.stringify({code:0,data:[]})):kind==='hint'?new Response('',{status:429,headers:{'Retry-After':'1200'}}):kind==='date'?new Response('',{status:429,headers:{'Retry-After':new Date(time+1800000).toUTCString()}}):new Response('',{status:429})};
+ try{
+  let r=await handleKline(req(q),f,null,time);assert.equal(r.headers.get('Retry-After'),'30');assert.equal(calls,1);
+  time+=30000;r=await handleKline(req(q),f,null,time);assert.equal(r.headers.get('Retry-After'),'60');assert.equal(calls,2);
+  time+=59000;r=await handleKline(req(q),f,null,time);assert.equal(r.headers.get('Retry-After'),'1');assert.equal(calls,2);
+  time+=1000;kind='hint';r=await handleKline(req(q),f,null,time);assert.equal(r.headers.get('Retry-After'),'1200');assert.equal(calls,3);
+  time+=1200000;kind='date';r=await handleKline(req(q),f,null,time);assert.equal(r.headers.get('Retry-After'),'1800');assert.equal(calls,4);
+  time+=1800000;kind='ok';r=await handleKline(req(q),f,null,time);assert.equal(r.status,200);assert.equal(calls,5);
+  time+=1000;kind='429';r=await handleKline(req(q),f,null,time);assert.equal(r.headers.get('Retry-After'),'30');assert.equal(calls,6);
+ }finally{Date.now=realNow}
+});
+await test('preview same-origin only, cache retains original timestamp',async()=>{
+ const {handleKline}=await import('./proxy-kline.mjs?preview-origin');
+ const preview='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev';
+ const reqP=(h)=>new Request(preview+q,{headers:h});let count=0;const f=async()=>{count++;return new Response(JSON.stringify({code:0,data:[]}))};
+ const store=new Map(),c={match:async k=>store.get(k.url)?.clone(),put:async(k,v)=>store.set(k.url,v.clone())};
+ assert.equal((await handleKline(reqP({'Sec-Fetch-Site':'cross-site'}),f,c,now)).status,403);
+ assert.equal((await handleKline(reqP({Origin:'https://example.com','Sec-Fetch-Site':'same-origin'}),f,c,now)).status,403);
+ const r=await handleKline(reqP({'Sec-Fetch-Site':'same-origin'}),f,c,now);assert.equal(r.status,200);assert.equal(r.headers.get('X-TI-Kline-AsOf'),String(now));
+ const cached=await handleKline(reqP({Origin:preview}),f,c,now+1000);assert.equal(cached.headers.get('X-TI-Kline-AsOf'),String(now));assert.equal(count,1);
+});
 console.log('SUMMARY '+checks+' checks passed');

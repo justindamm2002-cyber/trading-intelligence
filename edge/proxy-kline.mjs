@@ -6,7 +6,8 @@ const STEPS={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d'
 const ALLOWED=new Set(['symbol','interval','type','endTime','limit']);
 const response=(body,status=200,extra={})=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Access-Control-Allow-Origin':ORIGIN,'Vary':'Origin','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...extra}});
 // Best-effort per-isolate upstream budget, NOT a global rate limiter or authentication.
-let recent=[],active=0,cooldownUntil=0;
+let recent=[],active=0,cooldownUntil=0,rateFailures=0;
+function rateLimit(headers,code){const now=Date.now(),v=headers.get('Retry-After')?.trim()??'';let hint=0;if(/^\d+$/.test(v)){const n=Number(v);if(Number.isSafeInteger(n))hint=n}else if(v){const t=Date.parse(v);if(Number.isFinite(t))hint=Math.max(0,Math.ceil((t-now)/1000))}rateFailures=Math.min(rateFailures+1,6);const seconds=Math.max(hint,Math.min(600,30*2**(rateFailures-1)));cooldownUntil=Math.max(cooldownUntil,now+seconds*1000);return response({error:'upstream rate limited',...(code?{code}:{})},429,{'Retry-After':String(Math.ceil((cooldownUntil-now)/1000))})}
 export async function handleKline(request,fetcher=fetch,cache=null,now=Date.now()){
  const u=new URL(request.url),p=u.searchParams;
  if(u.pathname!=='/kline')return response({error:'not found'},404);
@@ -31,13 +32,14 @@ export async function handleKline(request,fetcher=fetch,cache=null,now=Date.now(
 
  try{
   const upstream=await fetcher(UPSTREAM+'?'+q.toString(),{method:'GET',redirect:'manual',headers:{Accept:'application/json'},signal:AbortSignal.timeout(6000)});
-  if(upstream.status===429){cooldownUntil=Date.now()+30000;return response({error:'upstream rate limited'},429,{'Retry-After':'30'})}
+  if(upstream.status===429)return rateLimit(upstream.headers);
   if(!upstream.ok)return response({error:'upstream HTTP '+upstream.status},502);
   const reader=upstream.body.getReader(),chunks=[];let size=0;
   try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>262144){await reader.cancel();return response({error:'upstream response too large'},502)}chunks.push(value)}}finally{reader.releaseLock()}
   const buf=new Uint8Array(size);let pos=0;for(const c of chunks){buf.set(c,pos);pos+=c.byteLength}const payload=JSON.parse(new TextDecoder().decode(buf));
-  if([10005,10006].includes(payload?.code)){cooldownUntil=Date.now()+30000;return response({error:'upstream rate limited',code:payload.code},429,{'Retry-After':'30'})}
+  if([10005,10006].includes(payload?.code))return rateLimit(upstream.headers,payload.code);
   if(payload?.code!==0||!Array.isArray(payload.data)||payload.data.length>limit)return response({error:'upstream payload invalid'},502);
+  rateFailures=0;
   const out=response(payload,200,{'Cache-Control':'public, max-age='+ (end===null?10:60),'X-TI-Kline-AsOf':String(now)});
   if(cache)try{await cache.put(cacheKey,out.clone())}catch{}
   return out;
