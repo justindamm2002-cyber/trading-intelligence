@@ -152,7 +152,7 @@ jobs:
               assert.equal(await page2.evaluate(()=>data.frames['1m'].end),old.end+60000);
               assert.notEqual(await page2.evaluate(()=>data.frames['1m'].rsi),old.rsi);
               assert((await page2.locator('#indicatorTime').innerText()).includes('vorläufig'));
-              assert((await page2.locator('#countdown').innerText()).includes('Nächste Zeitgrenze'));
+              assert((await page2.locator('#countdown').innerText()).includes('Börsenbestätigung separat'));assert(await page2.locator('#candleClock').isVisible());
               assert(await page2.evaluate(()=>valid(data)));
               assert.deepEqual(errors2,[]);
               await page2.getByText('RSI & MACD Verlauf',{exact:true}).click();
