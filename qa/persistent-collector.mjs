@@ -116,8 +116,12 @@ export class PersistentCollector{
  }
 }
 // Cloudflare class adapter, no deployment binding is committed.
+// SQLite transactions operate on ctx.storage, not the legacy transaction object.
+export function sqliteStorageAdapter(storage){
+ return {transaction:fn=>storage.transaction(()=>fn(storage))};
+}
 export class TradingCollectorCandidate{
- constructor(ctx,env){this.collector=new PersistentCollector(ctx.storage);this.env=env}
+ constructor(ctx,env){this.collector=new PersistentCollector(sqliteStorageAdapter(ctx.storage));this.env=env}
  async alarm(){await this.collector.run()}
  async fetch(request){const u=new URL(request.url);if(request.method==='GET'&&u.pathname==='/snapshot'){try{return Response.json(await this.collector.snapshot(u.searchParams.get('symbol')),{headers:{'Cache-Control':'no-store'}})}catch{return new Response('invalid snapshot request',{status:400})}}
   // Only an internal operator-controlled stub may invoke this; no public forwarding of POST.

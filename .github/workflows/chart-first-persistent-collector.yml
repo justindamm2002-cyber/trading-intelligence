@@ -2,7 +2,7 @@ name: Chart-first persistent collector candidate (offline)
 on:
   push:
     branches: [chart-first-worker-integration]
-    paths: ['qa/persistent-collector.mjs','qa/test-persistent-collector.mjs','.github/workflows/chart-first-persistent-collector.yml']
+    paths: ['qa/persistent-collector.mjs','qa/test-persistent-collector.mjs','qa/persistent-collector-runtime-worker.mjs','qa/test-persistent-collector-runtime.mjs','.github/workflows/chart-first-persistent-collector.yml']
 permissions:
   contents: read
 jobs:
@@ -12,3 +12,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: node --test qa/test-persistent-collector.mjs
+      - run: npm install --prefix /tmp/ti-runtime miniflare --no-audit --no-fund
+      - run: node qa/test-persistent-collector-runtime.mjs
