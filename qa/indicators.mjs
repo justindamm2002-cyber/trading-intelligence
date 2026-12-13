@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
+import {createHandler} from '../edge/worker.mjs';
+const runner=process.argv.includes('--runner'),handler=createHandler();
 const html=fs.readFileSync('index.html','utf8');
 const code=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(x=>x[1]).find(x=>x.includes('const TI ='));
 const mod={exports:{}};new Function('module',code.slice(code.indexOf('const TI ='),code.indexOf('/* Runs inside')))(mod);const TI=mod.exports;
@@ -22,14 +24,15 @@ function compare(a,f){
 }
 const base='https://trading-intelligence-history.justindamm2002.workers.dev',origin='https://justindamm2002-cyber.github.io';
 async function get(path,s){
- const start=Date.now(),r=await fetch(base+path+'?symbol='+s,{headers:{Origin:origin},signal:AbortSignal.timeout(20000)});const p=await r.json();assert.equal(r.status,200,JSON.stringify(p).slice(0,300));assert.equal(r.headers.get('access-control-allow-origin'),origin);assert.equal(p.symbol,s);assert.equal(p.venue,'bitunix-futures-last');assert(Date.now()-p.asof<120000&&p.asof<=Date.now()+5000);return {p,ms:Date.now()-start};
+ const start=Date.now(),req=new Request(base+path+'?symbol='+s,{headers:{Origin:origin},signal:AbortSignal.timeout(20000)}),r=runner?await handler(req):await fetch(req);const p=await r.json();assert.equal(r.status,200,JSON.stringify(p).slice(0,300));assert.equal(r.headers.get('access-control-allow-origin'),origin);assert.equal(p.symbol,s);assert.equal(p.venue,'bitunix-futures-last');assert(Date.now()-p.asof<120000&&p.asof<=Date.now()+5000);return {p,ms:Date.now()-start};
 }
 let comparisons=0,frames=0;
 for(const s of ['SOLUSDT','BTCUSDT']){
+ await new Promise(resolve=>setTimeout(resolve,1500));
  const {p,ms}=await get('/history',s);const {p:d,ms:dm}=await get('/history-depth',s);assert.equal(d.depth,true);
  const a=Object.fromEntries(Object.entries(TI.native).map(([t,step])=>[t,TI.decode(p.frames[t],step,p.asof)]));
  for(const t of ['1m','5m']){const older=TI.decode(d.frames[t],TI.native[t],d.asof),short=a[t];a[t]=TI.joinHistory(older,short,TI.native[t],t==='1m'?800:600);assert(a[t].length>short.length,JSON.stringify({s,t,n:a[t].length,warnings:d.depthWarnings}));}
- console.log('PRODUCTION_DEPTH_OK',s,'native1m',a['1m'].length,'native5m',a['5m'].length,'fast_ms',ms,'depth_ms',dm,JSON.stringify(d.depthWarnings));
+ console.log(runner?'RUNNER_DEPTH_OK':'PRODUCTION_DEPTH_OK',s,'native1m',a['1m'].length,'native5m',a['5m'].length,'fast_ms',ms,'depth_ms',dm,JSON.stringify(d.depthWarnings));
  a['3m']=TI.aggregate(a['1m'],3,60000);a['10m']=TI.aggregate(a['5m'],2,300000);
  for(const [t,rows] of Object.entries(a)){const step=TI.native[t]??(t==='3m'?180000:600000),f=TI.frame(rows,step);comparisons+=compare(rows,f);frames++;
  const raw=rows.map(b=>({...b,h:b.reportedHigh??b.h,l:b.reportedLow??b.l}));const rawFrame=TI.frame(raw,step);
