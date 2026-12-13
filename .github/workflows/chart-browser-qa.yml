@@ -17,6 +17,14 @@ jobs:
           git fetch --depth=1 origin market-data
           git show FETCH_HEAD:market-history/SOLUSDT.json > /tmp/sol-history.json
           git show FETCH_HEAD:market-history/BTCUSDT.json > /tmp/btc-history.json
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {createHandler} from './edge/worker.mjs';
+          const h=createHandler(),r=await h(new Request('https://example.test/history-depth?symbol=SOLUSDT')),p=await r.json();
+          if(r.status!==200||p.frames['1m'].data.length<600||p.frames['5m'].data.length<400)throw Error(JSON.stringify(p.depthWarnings??p).slice(0,400));
+          fs.writeFileSync('/tmp/deep-sol.json',JSON.stringify(p));
+          const q=await h(new Request('https://example.test/history?symbol=SOLUSDT'));if(!q.ok)throw Error(await q.text());fs.writeFileSync('/tmp/deep-fresh.json',await q.text());
+          JS
           npm install --prefix /tmp/ti-qa playwright --no-audit --no-fund
       - name: Mobile browser regression with real history and simulated stream
         run: |
@@ -180,7 +188,8 @@ jobs:
               const p4=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
               const err4=[];p4.on('pageerror',e=>err4.push(e.message));let edgeReady=false,attempts=0;
               await p4.route('**/edge-config.json',r=>r.fulfill({contentType:'application/json',body:JSON.stringify({endpoint:'https://ti-test.workers.dev'})}));
-              await p4.route('https://ti-test.workers.dev/**',r=>{attempts++;return r.fulfill({contentType:'application/json',body:JSON.stringify(edgeReady?pack:{error:'temporarily unavailable'}),status:edgeReady?200:502})});
+              await p4.route('https://ti-test.workers.dev/history?*',r=>{attempts++;return r.fulfill({contentType:'application/json',body:JSON.stringify(edgeReady?pack:{error:'temporarily unavailable'}),status:edgeReady?200:502})});
+              await p4.route('https://ti-test.workers.dev/history-depth?*',r=>r.fulfill({status:502,body:'unavailable'}));
               await p4.route('https://raw.githubusercontent.com/**',r=>r.fulfill({contentType:'application/json',body:JSON.stringify(oldPack)}));
               await p4.routeWebSocket('wss://fapi.bitunix.com/public/',()=>{});
               await p4.clock.install({time:new Date(pack.asof+1000)});
@@ -204,6 +213,35 @@ jobs:
               }
               assert(attempts<=3);assert.deepEqual(err4,[]);
               console.log('GAP_RECOVERY_OK silent stream detected, rapid tabs throttled, real history backfill, eight timeframes and source visibility');
+              const joins=await p4.evaluate(()=>{
+                const a=[0,1,2,3].map(t=>({t:t*60000,c:10})),b=[2,3,4,5].map(t=>({t:t*60000,c:11}));
+                const j=TI.joinHistory(a,b,60000,6);
+                return {n:j.length,overlap:j[2].c,disjoint:TI.joinHistory(a,[{t:240000}],60000,6).length,gapped:TI.joinHistory([a[0],a[2]],b,60000,6).length};
+              });
+              assert.deepEqual(joins,{n:6,overlap:11,disjoint:1,gapped:4});
+              // A separate real history fixture is fetched by the diagnostic runner below.
+              const long=JSON.parse(fs.readFileSync('/tmp/deep-sol.json','utf8'));
+              const p5=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+              const err5=[];p5.on('pageerror',e=>err5.push(e.message));
+              const fresh=JSON.parse(fs.readFileSync('/tmp/deep-fresh.json','utf8'));
+              // Anchor non-micro frame fixture to its own earlier cutoff; a few seconds drift is allowed.
+              await p5.route('**/edge-config.json',r=>r.fulfill({contentType:'application/json',body:JSON.stringify({endpoint:'https://ti-test.workers.dev'})}));
+              let reads=0,depthReads=0;
+              await p5.route('https://ti-test.workers.dev/history?*',r=>r.fulfill({contentType:'application/json',body:JSON.stringify({...fresh,asof:fresh.asof+(reads++>0?1000:0)})}));
+              await p5.route('https://ti-test.workers.dev/history-depth?*',r=>{depthReads++;return r.fulfill({contentType:'application/json',body:JSON.stringify(long)})});
+              await p5.routeWebSocket('wss://fapi.bitunix.com/public/',()=>{});
+              await p5.clock.install({time:new Date(fresh.asof+1000)});
+              await p5.goto('http://127.0.0.1:'+server.address().port+'/');
+              await p5.waitForFunction(()=>data.source.includes('Datenserver'));
+              await p5.clock.runFor(1500);assert(depthReads>=1);
+              assert.equal(await p5.evaluate(()=>data.frames['1m'].n),200);
+              await p5.clock.fastForward(31000);
+              await p5.waitForFunction(()=>data.frames['1m'].n>=600);
+              assert(await p5.evaluate(()=>data.frames['3m'].n>=199));
+              assert(await p5.evaluate(()=>data.frames['10m'].n>=199));
+              assert(await p5.evaluate(()=>data.frames['1m'].bars.length===200));
+              assert.deepEqual(err5,[]);
+              console.log('DEPTH_BROWSER_OK separate backfill, fresh overlap precedence, retained computation history');
               console.log('DYNAMIC_OK contiguous update, gap freeze, current/early/invalid rejection, reconciliation, dashboard timestamps, expanded chart, gesture toggle');
               console.log('BROWSER_OK eight tabs, focus/details, HTF, ranking, live minute rollover and reload retention; 390px mobile; simulated WebSocket, real REST history');
             }finally{if(browser)await browser.close();server.close()}

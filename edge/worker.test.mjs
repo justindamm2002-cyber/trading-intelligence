@@ -26,3 +26,23 @@ bad=fixture(60000);bad.data=bad.data.map(x=>({...x,time:x.time-600000}));assert.
 bad=fixture(60000);bad.data.push({...bad.data.at(-1),close:'57.8'});assert.throws(()=>normalize(bad,60000,now),/Conflicting candle/);
 const failing=createHandler({fetcher:async()=>new Response('',{status:429}),clock:()=>now});assert.equal((await failing(req('/history?symbol=SOLUSDT'))).status,502);
 console.log('EDGE_UNIT_OK same-venue six-frame pack, cache, origin/method/symbol/route restrictions, invalid/gap/stale/conflicting OHLC handling, upstream failure');
+
+let oldCalls=0;
+const historic=async url=>{
+  const u=new URL(url),step=steps[u.searchParams.get('interval')],end=u.searchParams.get('endTime');
+  const p=fixture(step),cut=end?Number(end):Math.floor(now/step)*step;
+  if(end)oldCalls++;
+  p.data=p.data.map((b,i)=>({...b,time:cut-(200-i)*step}));
+  return Response.json(p);
+};
+const deepHandler=createHandler({fetcher:historic,clock:()=>now,cache});
+let deep=await deepHandler(req('/history-depth?symbol=BTCUSDT'));
+assert.equal(deep.status,200);let d=await deep.json();
+assert.equal(d.depth,true);assert.equal(d.frames['1m'].data.length,800);assert.equal(d.frames['5m'].data.length,600);assert.equal(oldCalls,5);
+assert.deepEqual(d.depthWarnings,{});
+assert.equal((await deepHandler(req('/history-depth?symbol=BTCUSDT'))).status,200);assert.equal(oldCalls,5);
+const partial=createHandler({fetcher:async url=>new URL(url).searchParams.has('endTime')?Response.json({code:0,data:[]}):historic(url),clock:()=>now});
+deep=await partial(req('/history-depth?symbol=SOLUSDT'));assert.equal(deep.status,200);d=await deep.json();assert.equal(d.frames['1m'].data.length,200);assert.equal(d.frames['5m'].data.length,200);assert(Object.keys(d.depthWarnings).length===2);
+const gappy=createHandler({fetcher:async url=>{const r=await historic(url);const p=await r.json();if(new URL(url).searchParams.has('endTime'))p.data.pop();return Response.json(p)},clock:()=>now});
+d=await (await gappy(req('/history-depth?symbol=SOLUSDT'))).json();assert.equal(d.frames['1m'].data.length,200);assert.equal(d.frames['5m'].data.length,200);
+console.log('DEPTH_UNIT_OK 800/600, independent cache, empty and nonadjacent backfill fail safe');
