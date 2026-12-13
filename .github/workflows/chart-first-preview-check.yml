@@ -1,0 +1,73 @@
+name: Chart-first actual Cloudflare preview check
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/chart-first-preview-check.yml']
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Validate deployed preview and unchanged production
+        run: |
+          python3 - <<'PY'
+          import urllib.request,urllib.error,urllib.parse,json,time
+          host='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev'
+          prod='https://trading-intelligence-history.justindamm2002.workers.dev'
+          origin='https://justindamm2002-cyber.github.io'
+          steps={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000,'1w':604800000}
+          def get(base,path,site=origin):
+              headers={'User-Agent':'Trading-Chart-ReadOnly-Diagnostic/1.0'}
+              if site is not None: headers['Origin']=site
+              try: r=urllib.request.urlopen(urllib.request.Request(base+path,headers=headers),timeout=15)
+              except urllib.error.HTTPError as e: r=e
+              b=r.read(800000)
+              try: p=json.loads(b)
+              except: p={'non_json':b[:120].decode('utf-8','replace')}
+              return r.status,p,r.headers
+          def health(base):
+              status,p,h=get(base,'/health')
+              print('HEALTH '+json.dumps({'host':base,'status':status,'body':p,'version':h.get('X-TI-Worker-Version')}),flush=True)
+              return status,p
+          health(prod)
+          status,p=health(host)
+          assert status==200 and p.get('kline') is True, 'preview version unavailable'
+          assert get(host,'/kline?symbol=BTCUSDT&interval=1m','https://example.com')[0]==403
+          assert get(host,'/kline?symbol=ETHUSDT&interval=1m')[0]==400
+          passed=0
+          errors=[]
+          for symbol in ('BTCUSDT','SOLUSDT'):
+              for tf,step in steps.items():
+                  try:
+                      offset=345600000 if tf=='1w' else 0
+                      end=(int(time.time()*1000)-offset)//step*step+offset
+                      rows=[];warnings=0
+                      for i in range(5 if tf in ('1m','5m') else 2):
+                          q=urllib.parse.urlencode(dict(symbol=symbol,interval=tf,type='LAST_PRICE',limit=200,endTime=end))
+                          time.sleep(.4)
+                          status,p,h=get(host,'/kline?'+q)
+                          assert status==200,(status,str(p)[:150])
+                          assert h.get('Access-Control-Allow-Origin')==origin
+                          assert p.get('code')==0 and isinstance(p.get('data'),list)
+                          a=sorted(p['data'],key=lambda x:int(x['time']))
+                          assert a and len(a)<=200
+                          t=[int(x['time']) for x in a]
+                          assert t[-1]+step==end
+                          assert all((x-offset)%step==0 for x in t)
+                          assert all(y-x==step for x,y in zip(t,t[1:]))
+                          warnings+=sum(float(x['low'])>min(float(x['open']),float(x['close'])) or float(x['high'])<max(float(x['open']),float(x['close'])) for x in a)
+                          rows=t+rows;end=t[0]
+                          if len(a)<200: break
+                      assert all(y-x==step for x,y in zip(rows,rows[1:]))
+                      assert len(rows)>= (1000 if tf in ('1m','5m') else 200)
+                      passed+=1
+                      print('PREVIEW '+json.dumps({'symbol':symbol,'tf':tf,'bars':len(rows),'boundsWarnings':warnings,'gaps':0,'cors':True}),flush=True)
+                  except Exception as e:
+                      errors.append([symbol,tf,str(e)[:200]])
+                      print('PREVIEW_ERROR '+json.dumps(errors[-1]),flush=True)
+              status,p,h=get(host,'/history?symbol='+symbol)
+              print('LEGACY '+json.dumps({'symbol':symbol,'status':status,'frames':{k:len(v.get('data',[])) for k,v in p.get('frames',{}).items()},'detail':p.get('detail')}),flush=True)
+          print('SUMMARY '+json.dumps({'passed':passed,'errors':errors}),flush=True)
+          assert not errors
+          PY
