@@ -1,0 +1,28 @@
+name: Edge history endpoint quality check
+on:
+  push:
+    paths:
+      - 'edge/**'
+      - '.github/workflows/edge-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - run: node edge/worker.test.mjs
+      - name: Real Bitunix request from GitHub runner (not deployed Worker)
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {createHandler} from './edge/worker.mjs';
+          for (const symbol of ['SOLUSDT','BTCUSDT']) {
+            const r=await createHandler()(new Request('https://example.test/history?symbol='+symbol));
+            const p=await r.json();assert.equal(r.status,200,JSON.stringify(p));
+            assert.equal(p.symbol,symbol);assert.equal(Object.keys(p.frames).length,6);
+            console.log('EDGE_REAL_OK',symbol,new Date(p.asof).toISOString(),Object.values(p.frames).reduce((s,f)=>s+f.data.length,0),'official REST rows');
+          }
+          JS
