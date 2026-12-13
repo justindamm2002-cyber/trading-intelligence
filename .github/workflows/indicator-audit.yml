@@ -1,7 +1,7 @@
 name: LiveBridge independent indicator and production depth audit
 on:
   push:
-    branches: [livebridge-07-indicator-audit]
+    branches: [livebridge-07-structure-quality]
     paths: ['.github/workflows/indicator-audit.yml','qa/**']
   workflow_dispatch:
 permissions:
@@ -12,4 +12,4 @@ jobs:
     timeout-minutes: 4
     steps:
       - uses: actions/checkout@v4
-      - run: node qa/indicators.mjs --runner
+      - run: node qa/indicators.mjs
