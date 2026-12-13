@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {createRequire} from 'node:module';
 const {Miniflare}=createRequire(import.meta.url)('/tmp/ti-runtime/node_modules/miniflare');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ti-runtime-'));
-const opts={modules:true,scriptPath:path.resolve('qa/persistent-collector-runtime-worker.mjs'),compatibilityDate:'2026-12-13',durableObjects:{COLLECTOR:{className:'RuntimeTestCollector',useSQLite:true}},durableObjectsPersist:dir,bindings:{COLLECTOR_OPERATOR_SECRET:'local-only-test'},cf:false};
+const opts={modules:true,scriptPath:path.resolve('qa/persistent-collector-runtime-worker.mjs'),compatibilityDate:'2026-07-30',durableObjects:{COLLECTOR:{className:'RuntimeTestCollector',useSQLite:true}},durableObjectsPersist:dir,bindings:{COLLECTOR_OPERATOR_SECRET:'local-only-test'},cf:false};
 let mf=new Miniflare(opts);
 const request=(route,method='GET',body)=>mf.dispatchFetch('https://local.test'+route,{method,headers:method==='POST'?{'Authorization':'Bearer local-only-test','Content-Type':'application/json'}:{},...(body?{body:JSON.stringify(body)}:{})});
 const snapshot=async()=>{const r=await request('/snapshot?symbol=BTCUSDT');assert.equal(r.status,200);return r.json()};
