@@ -44,9 +44,12 @@ jobs:
               run(['git','config','user.name','Local test'],p)
               run(['git','add','.'],p);run(['git','commit','-qm','initial cache'],p)
               # Reproduce FETCH_HEAD pointing to the candidate source commit, using local Git only.
-              run(['git','fetch','--no-tags',str(repo),'HEAD'],p)
+              run(['git','fetch','--no-tags','--update-shallow',str(repo),'HEAD'],p)
+              assert run(['git','show','FETCH_HEAD:qa/rolling-cache.py'],p).startswith('#!/usr/bin/env python3')
               def stage():
-                  return run(['bash','-e','-o','pipefail','-c',script],p)
+                  r=subprocess.run(['bash','-e','-o','pipefail','-c',script],cwd=p,text=True,capture_output=True,check=True)
+                  print('STAGE '+r.stdout[-700:]+' STDERR '+r.stderr[-700:],flush=True)
+                  return r.stdout
               def staged():
                   return set(run(['git','diff','--cached','--name-only'],p).splitlines())
               def validate():
