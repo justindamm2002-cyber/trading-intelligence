@@ -94,7 +94,8 @@ jobs:
               if(scenario==='fallback')assert.match(await p.evaluate('data.source'),/GitHub-Standardcache/);
               // A future Monday UTC, even with a recently marked cache, must not give an old weekly frame a live status.
               if(scenario==='fresh'){
-                await p.evaluate(()=>{window.__clock=Date.UTC(2026,11,14,0,1);lastRest=Date.now()-1000;status()});
+                await p.evaluate('window.__clock=Date.UTC(2026,11,14,0,1);lastRest=Date.now()-1000;lastAttempt=Date.now()');
+                await p.waitForFunction("$('staleBanner').textContent.includes('Historischer 1w-Stand')");
                 assert.equal(await p.locator('#staleBanner').isVisible(),true);
                 assert.match(await p.locator('#staleBanner').innerText(),/Historischer 1w-Stand/);
                 assert.equal(await p.locator('#candleClock').isVisible(),false);
