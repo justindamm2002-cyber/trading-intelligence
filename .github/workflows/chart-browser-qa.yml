@@ -242,6 +242,7 @@ jobs:
               assert(await p5.evaluate(()=>data.frames['1m'].bars.length===200));
               assert.deepEqual(err5,[]);
               console.log('DEPTH_BROWSER_OK separate backfill, fresh overlap precedence, retained computation history');
+              assert(await p5.evaluate(()=>typeof TI.structureEvidence==='function'&&Array.isArray(TI.structureEvidence(data.frames['1m']).breaks)));
               console.log('DYNAMIC_OK contiguous update, gap freeze, current/early/invalid rejection, reconciliation, dashboard timestamps, expanded chart, gesture toggle');
               console.log('BROWSER_OK eight tabs, focus/details, HTF, ranking, live minute rollover and reload retention; 390px mobile; simulated WebSocket, real REST history');
             }finally{if(browser)await browser.close();server.close()}
