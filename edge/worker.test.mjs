@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import {createHandler,normalize} from './worker.mjs';
+const now=Date.UTC(2026,11,13,11,20,30);
+const steps={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000};
+const origin='https://justindamm2002-cyber.github.io';
+function fixture(step){const cut=Math.floor(now/step)*step;return {code:0,data:Array.from({length:200},(_,i)=>({time:cut-(200-i)*step,open:'57',high:'58',low:'56',close:'57.5',baseVol:'10',quoteVol:'575'}))}}
+let calls=0;
+const fetcher=async url=>{calls++;const u=new URL(url);assert.equal(u.origin,'https://fapi.bitunix.com');assert.equal(u.pathname,'/api/v1/futures/market/kline');assert.equal(u.searchParams.get('type'),'LAST_PRICE');return Response.json(fixture(steps[u.searchParams.get('interval')]))};
+const store=new Map(),cache={match:async k=>store.get(k.url)?.clone(),put:async(k,v)=>store.set(k.url,v.clone())};
+const handler=createHandler({fetcher,clock:()=>now,cache});
+const req=(path,method='GET',o=origin)=>new Request('https://example.test'+path,{method,headers:{Origin:o}});
+let r=await handler(req('/history?symbol=SOLUSDT'));assert.equal(r.status,200);assert.equal(r.headers.get('Access-Control-Allow-Origin'),origin);
+const p=await r.json();assert.equal(Object.keys(p.frames).length,6);assert.equal(p.asof,now);assert.equal(calls,6);
+assert.equal((await handler(req('/history?symbol=SOLUSDT'))).status,200);assert.equal(calls,6);
+assert.equal((await handler(req('/history?symbol=ETHUSDT'))).status,400);
+assert.equal((await handler(req('/history?symbol=BTCUSDT&url=https://example.net'))).status,400);
+assert.equal((await handler(req('/history?symbol=BTCUSDT&symbol=SOLUSDT'))).status,400);
+assert.equal((await handler(req('/history?symbol=BTCUSDT','POST'))).status,405);
+assert.equal((await handler(req('/history?symbol=BTCUSDT','GET','https://bad.example'))).status,403);
+assert.equal((await handler(req('/history','OPTIONS'))).status,204);
+assert.equal((await handler(req('/trade'))).status,404);
+let bad=fixture(60000);bad.data.splice(100,1);assert.throws(()=>normalize(bad,60000,now),/History gap/);
+bad=fixture(60000);bad.data[0].baseVol='';assert.throws(()=>normalize(bad,60000,now),/Missing number/);
+bad=fixture(60000);bad.data[0].low='57.1';assert.equal(normalize(bad,60000,now).boundsIssues,1);
+bad=fixture(60000);bad.data=bad.data.map(x=>({...x,time:x.time-600000}));assert.throws(()=>normalize(bad,60000,now),/Stale upstream/);
+bad=fixture(60000);bad.data.push({...bad.data.at(-1),close:'57.8'});assert.throws(()=>normalize(bad,60000,now),/Conflicting candle/);
+const failing=createHandler({fetcher:async()=>new Response('',{status:429}),clock:()=>now});assert.equal((await failing(req('/history?symbol=SOLUSDT'))).status,502);
+console.log('EDGE_UNIT_OK same-venue six-frame pack, cache, origin/method/symbol/route restrictions, invalid/gap/stale/conflicting OHLC handling, upstream failure');
