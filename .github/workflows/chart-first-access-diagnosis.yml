@@ -1,0 +1,37 @@
+name: Chart-first production access diagnosis
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/chart-first-access-diagnosis.yml']
+permissions: {}
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Read-only HTTP diagnosis
+        run: |
+          python3 - <<'PY'
+          import urllib.request,urllib.error,json
+          base='https://trading-intelligence-history.justindamm2002.workers.dev'
+          origin='https://justindamm2002-cyber.github.io'
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect())
+          cases=[('health-no-origin',base+'/health',{}),('health-correct-origin',base+'/health',{'Origin':origin}),('health-other-origin',base+'/health',{'Origin':'https://example.com'}),('history-correct-origin',base+'/history?symbol=BTCUSDT',{'Origin':origin}),('pages',origin+'/trading-intelligence/',{})]
+          for label,url,headers in cases:
+              try:
+                  try: r=opener.open(urllib.request.Request(url,headers={'User-Agent':'Trading-Chart-ReadOnly-Diagnostic/1.0',**headers}),timeout=10)
+                  except urllib.error.HTTPError as e: r=e
+                  body=r.read(4096).decode('utf-8','replace')
+                  selected={k:v for k,v in r.headers.items() if k.lower() in ('content-type','server','cf-ray','cf-mitigated','x-ti-worker-version','access-control-allow-origin','vary','location')}
+                  # Do not publish cookies, credentials, or redirect query parameters.
+                  if 'Location' in selected: selected['Location']=selected['Location'].split('?')[0]
+                  if label=='pages': summary={'has_chart_title':'Trading Intelligence' in body}
+                  elif r.status==200 and label.startswith('history'): summary={'payload_start':body[:180]}
+                  else:
+                      try: summary=json.loads(body)
+                      except: summary={'body_start':body[:300]}
+                  print('DIAG '+json.dumps({'case':label,'status':r.status,'headers':selected,'summary':summary},ensure_ascii=True),flush=True)
+              except Exception as e: print('DIAG '+json.dumps({'case':label,'error':str(e)[:160]}),flush=True)
+          PY
