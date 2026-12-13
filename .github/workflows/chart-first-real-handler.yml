@@ -1,0 +1,67 @@
+name: Chart-first real data handler verification
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/chart-first-real-handler.yml']
+permissions:
+  contents: read
+jobs:
+  verify-real:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify handler against actual Bitunix responses
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {createHandler} from './edge/worker.mjs';
+          const origin='https://justindamm2002-cyber.github.io',host='https://trading-intelligence-history.justindamm2002.workers.dev';
+          const steps={'1m':60000,'5m':300000,'1w':604800000};
+          let original=null, calls=0;
+          const real=async (url,options)=>{
+            const r=await fetch(url,options);calls++;
+            if(r.ok)original=await r.clone().json();
+            return r;
+          };
+          const handler=createHandler({fetcher:real});
+          for(const symbol of ['BTCUSDT','SOLUSDT']){
+            for(const [interval,step] of Object.entries(steps)){
+              const offset=interval==='1w'?345600000:0;
+              let end=Math.floor((Date.now()-offset)/step)*step+offset, all=[],warnings=0;
+              const targetPages=interval==='1m'?5:2;
+              for(let i=0;i<targetPages;i++){
+                const params=new URLSearchParams({symbol,interval,type:'LAST_PRICE',limit:'200',endTime:String(end)});
+                const res=await handler(new Request(host+'/kline?'+params,{headers:{Origin:origin}}));
+                assert.equal(res.status,200,await res.clone().text());
+                assert.equal(res.headers.get('Access-Control-Allow-Origin'),origin);
+                const p=await res.json();assert.deepEqual(p,original);
+                const a=p.data.map(x=>({t:+x.time,o:+x.open,h:+x.high,l:+x.low,c:+x.close})).sort((a,b)=>a.t-b.t);
+                assert(a.length>0&&a.length<=200);
+                assert.equal(a.at(-1).t+step,end);
+                assert(a.every((x,j)=>Number.isFinite(x.t)&&(x.t-offset)%step===0&&(!j||x.t-a[j-1].t===step)));
+                warnings+=a.filter(x=>x.h<Math.max(x.o,x.c)||x.l>Math.min(x.o,x.c)).length;
+                all=a.concat(all);end=a[0].t;
+                if(a.length<200)break;
+                await new Promise(r=>setTimeout(r,350));
+              }
+              assert(all.every((x,j)=>!j||x.t-all[j-1].t===step));
+              if(interval==='1m')assert.equal(all.length,1000);
+              if(interval==='5m')assert.equal(all.length,400);
+              if(interval==='1w')assert(all.length>=200);
+              console.log('REAL_HANDLER '+JSON.stringify({symbol,interval,bars:all.length,boundsWarnings:warnings,rawPayloadEqual:true}));
+              await new Promise(r=>setTimeout(r,350));
+            }
+          }
+          for(const symbol of ['BTCUSDT','SOLUSDT']){
+            const res=await fetch(host+'/history?symbol='+symbol,{headers:{Origin:origin},signal:AbortSignal.timeout(18000)});
+            assert.equal(res.status,200);
+            const p=await res.json();assert.equal(p.symbol,symbol);assert.equal(p.venue,'bitunix-futures-last');
+            assert.equal(Object.keys(p.frames).length,6);
+            const frames=Object.fromEntries(Object.entries(p.frames).map(([k,v])=>[k,v.data.length]));
+            assert(Object.values(frames).every(n=>n>=180&&n<=200));
+            console.log('REAL_PRODUCTION '+JSON.stringify({symbol,frames,version:res.headers.get('X-TI-Worker-Version')}));
+          }
+          console.log('REAL_SUMMARY '+JSON.stringify({calls,handlerCombinations:6,productionSymbols:2}));
+          JS
