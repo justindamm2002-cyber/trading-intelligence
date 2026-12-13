@@ -1,0 +1,30 @@
+name: LiveBridge final production data acceptance
+on:
+  push:
+    branches: [livebridge-08-zone-quality]
+    paths: ['.github/workflows/livebridge-production-final.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const base='https://trading-intelligence-history.justindamm2002.workers.dev',origin='https://justindamm2002-cyber.github.io';
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          const h=await fetch(base+'/health',{signal:AbortSignal.timeout(15000)});assert(h.ok);const health=await h.json();assert.equal(health.version,'06.5');console.log('PRODUCTION_VERSION_OK',health.version);
+          for(let round=0;round<3;round++){
+            if(round===2)await sleep(15000);
+            for(const s of ['SOLUSDT','BTCUSDT']){
+              const t=Date.now(),r=await fetch(base+'/history?symbol='+s,{headers:{Origin:origin},signal:AbortSignal.timeout(20000)}),p=await r.json();assert.equal(r.status,200,JSON.stringify(p));assert.equal(p.symbol,s);assert.equal(r.headers.get('access-control-allow-origin'),origin);assert(Date.now()-p.asof<60000);assert.equal(Object.keys(p.frames).length,6);
+              for(const [tf,step] of Object.entries({'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000})){const a=p.frames[tf].data;assert(a.length>=180);assert(a.every((b,i)=>Number(b.time)+step<=p.asof&&(!i||Number(b.time)-Number(a[i-1].time)===step)));assert(p.asof-Number(a.at(-1).time)-step<=step+10000)}
+              console.log('LIVE_ROUND_OK',round,s,Date.now()-t,'ms');
+            }
+          }
+          JS
+          node qa/indicators.mjs
