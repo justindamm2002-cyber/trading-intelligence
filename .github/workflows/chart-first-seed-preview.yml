@@ -1,0 +1,42 @@
+name: Chart-first isolated rolling data snapshot
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/chart-first-seed-preview.yml']
+permissions:
+  contents: write
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: market-data
+          path: source-cache
+          persist-credentials: false
+      - name: Build isolated snapshot from existing public cache
+        run: |
+          test "$GITHUB_REF" = refs/heads/chart-first-worker-integration
+          python3 qa/rolling-cache.py source-cache preview-data/market-rolling
+          python3 - <<'PY'
+          import json,pathlib,subprocess,hashlib
+          p=pathlib.Path('preview-data/market-rolling')
+          source=subprocess.check_output(['git','-C','source-cache','rev-parse','HEAD'],text=True).strip()
+          manifest={'source_ref':source,'venue':'bitunix-futures-last','files':{}}
+          for s in ('BTCUSDT','SOLUSDT'):
+              f=p/(s+'.json');x=json.loads(f.read_text())
+              manifest['files'][f.name]={'sha256':hashlib.sha256(f.read_bytes()).hexdigest(),'asof':x['asof'],'frames':{k:len(v['data']) for k,v in x['frames'].items()}}
+          (p/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
+          print('SNAPSHOT '+json.dumps(manifest),flush=True)
+          PY
+      - name: Publish only to the existing isolated development branch
+        run: |
+          test "$GITHUB_REF" = refs/heads/chart-first-worker-integration
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add preview-data/market-rolling/BTCUSDT.json preview-data/market-rolling/SOLUSDT.json preview-data/market-rolling/manifest.json
+          git diff --cached --quiet && exit 0
+          git commit -m "Seed isolated chart-first preview from existing market cache"
+          git push origin HEAD:refs/heads/chart-first-worker-integration
