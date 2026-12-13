@@ -50,7 +50,7 @@ export function pick(c,now){
 // authenticated control route are required before wiring. Alarm lease never auto-renews.
 export class PersistentCollector{
  constructor(storage,fetcher=fetch,clock=Date.now){this.storage=storage;this.fetcher=fetcher;this.clock=clock;this.running=false}
- async seed(packs){
+ async seed(packs,pilot=null){
   const now=this.clock(),entries=[];
   for(const p of packs){
    if(!SYMBOLS.includes(p.symbol)||p.venue!==VENUE||!['ti-rolling-history-1','ti-history-cache-1'].includes(p.schema)||!Number.isSafeInteger(p.asof)||p.asof>now||p.asof<=0)throw Error('invalid seed');
@@ -60,15 +60,17 @@ export class PersistentCollector{
     entries.push({j:p.symbol+':'+t,t,stamp,rows:rowsOf(f,t,stamp,CAPS[t])});
    }
   }
-  await this.storage.transaction(async tx=>{const c=await tx.get('control')??state0();
+  return this.storage.transaction(async tx=>{const c=await tx.get('control')??state0();
+   if(pilot){if(c.pilotId)return false;if(now>=pilot.deadline||c.pending||c.retryAt>now)throw Error('pilot unavailable')}
    if(c.leaseUntil>now)throw Error('cannot seed active collector');
    for(const {j,t,stamp,rows} of entries){const old=c.frames[j];if(old&&(stamp<=old.stamp||+rows.at(-1).time+STEPS[t]<old.end))continue;
     const prev=await tx.get(frameKey(j))??[],joined=mergeRows(prev,rows,t);await tx.put(frameKey(j),joined);c.frames[j]=meta(joined,stamp,t)}
-   await tx.put('control',c);
+   if(pilot){if(JOBS.some(j=>!c.frames[j]))throw Error('incomplete pilot seed');c.pilotId=pilot.id;c.leaseUntil=now+LEASE;c.leaseCalls=0;c.nextAt=now;c.haltOnRateLimit=true;await tx.setAlarm(now)}
+   await tx.put('control',c);return true;
   });
  }
  async arm(){const now=this.clock();
-  await this.storage.transaction(async tx=>{const c=await tx.get('control')??state0();if(c.leaseUntil>now)throw Error('already armed');if(c.pending||c.retryAt>now)throw Error('pending request or cooldown active');
+  await this.storage.transaction(async tx=>{const c=await tx.get('control')??state0();if(c.pilotId||c.leaseUntil>now)throw Error('already armed or pilot used');if(c.pending||c.retryAt>now)throw Error('pending request or cooldown active');
    c.leaseUntil=now+LEASE;c.leaseCalls=0;c.nextAt=now;await tx.put('control',c);await tx.setAlarm(now);
   });
  }
@@ -95,7 +97,7 @@ export class PersistentCollector{
    try{result=await fetchFrame(s,t,job.end,this.fetcher,this.clock)}catch(e){error=e}
    await this.storage.transaction(async tx=>{
     const c=await tx.get('control')??state0();const wall=this.clock();if(c.leaseUntil!==job.leaseUntil){if(c.pending?.leaseUntil===job.leaseUntil){if(error)c.retryAt=Math.max(c.retryAt,wall+Math.max(600000,error.retryMs??0));delete c.pending;await tx.put('control',c);await tx.deleteAlarm()}return;}
-    if(error){c.streak=Math.min(5,c.streak+1);c.retryAt=wall+Math.max(Math.min(600000,60000*2**(c.streak-1)),error.retryMs??0);c.lastError={job:job.j,at:wall,reason:String(error.message).slice(0,120)}}
+    if(error){c.streak=Math.min(5,c.streak+1);c.retryAt=wall+Math.max(Math.min(600000,60000*2**(c.streak-1)),error.retryMs??0);c.lastError={job:job.j,at:wall,reason:String(error.message).slice(0,120)};if(c.haltOnRateLimit&&error instanceof RateLimited)c.leaseUntil=0}
     else{
      const prev=await tx.get(frameKey(job.j))??[],a=mergeRows(prev,result.rows,t);
      if(c.frames[job.j]?.stamp>result.stamp)throw Error('regressed stamp');
@@ -106,6 +108,12 @@ export class PersistentCollector{
     if(next>=c.leaseUntil||c.leaseCalls>=MAX_CALLS)await tx.deleteAlarm();else await tx.setAlarm(next);
    });
   }finally{this.running=false}
+ }
+ async status(s){
+  if(!SYMBOLS.includes(s))throw Error('invalid symbol');const now=this.clock();
+  return this.storage.transaction(async tx=>{const c=await tx.get('control')??state0(),frameAsOf={},coverage={};for(const t of Object.keys(STEPS)){const m=c.frames[s+':'+t];if(!m)continue;frameAsOf[t]=m.stamp;coverage[t]={closedThrough:m.end,missing:Math.max(0,(cut(t,now)-m.end)/STEPS[t]),n:m.n}}
+   return {schema:'ti-pilot-status-1',symbol:s,now,frameAsOf,coverage,control:{pilotId:c.pilotId??null,leaseUntil:c.leaseUntil,leaseCalls:c.leaseCalls,retryAt:c.retryAt,lastError:c.lastError,active:now<c.leaseUntil&&c.leaseCalls<MAX_CALLS}};
+  });
  }
  async snapshot(s){
   if(!SYMBOLS.includes(s))throw Error('invalid symbol');const now=this.clock();

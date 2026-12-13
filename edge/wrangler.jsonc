@@ -3,5 +3,25 @@
   "main": "worker.mjs",
   "compatibility_date": "2026-12-13",
   "workers_dev": true,
-  "previews": {}
+  "previews": {
+    "vars": {
+      "TI_COLLECTOR_PILOT": "enabled"
+    },
+    "durable_objects": {
+      "bindings": [
+        {
+          "name": "COLLECTOR",
+          "class_name": "PilotCollector"
+        }
+      ]
+    }
+  },
+  "migrations": [
+    {
+      "tag": "ti-pilot-v1",
+      "new_sqlite_classes": [
+        "PilotCollector"
+      ]
+    }
+  ]
 }

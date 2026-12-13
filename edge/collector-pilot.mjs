@@ -1,0 +1,63 @@
+// Only the existing named Preview can use this pilot; main deployment is not modified.
+// Start uses a signed GitHub Actions identity, not a shared password or public start button.
+import {PersistentCollector,sqliteStorageAdapter,SYMBOLS} from '../qa/persistent-collector.mjs';
+import {previewResponse} from './preview-page.mjs';
+export const HOST='chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev';
+const REPO='justindamm2002-cyber/trading-intelligence',REF='refs/heads/chart-first-worker-integration';
+export const AUD='https://'+HOST+'/collector-pilot/start';
+const ISS='https://token.actions.githubusercontent.com',WF=REPO+'/.github/workflows/chart-first-pilot-start.yml@'+REF;
+const SEED_REF='87c58295121cff120c448c2e97904b89cfa78fd8';
+export const PILOT_ID='ti-20261214-pilot-1', DEADLINE=Date.parse('2026-12-14T00:30:00Z');
+const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow'};
+const reply=(body,status=200)=>Response.json(body,{status,headers});
+const bytes=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),x=>x.charCodeAt(0));
+const json=s=>JSON.parse(new TextDecoder().decode(bytes(s)));
+export async function verifyIdentity(token,fetcher=fetch,now=Date.now()){
+ try{
+  if(typeof token!=='string'||token.length>16000||!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token))return false;
+  const [h,p,s]=token.split('.'),head=json(h),c=json(p),sec=Math.floor(now/1000);
+  if(head.alg!=='RS256'||typeof head.kid!=='string'||head.kid.length>200||c.iss!==ISS||c.aud!==AUD||c.repository!==REPO||String(c.repository_id)!=='1494881260'||String(c.repository_owner_id)!=='368514105'||c.ref!==REF||c.workflow_ref!==WF||c.event_name!=='push'||c.runner_environment!=='github-hosted'||!Number.isInteger(c.exp)||!Number.isInteger(c.iat)||!Number.isInteger(c.nbf)||c.exp<=sec||c.nbf>sec+30||c.iat>sec+30||sec-c.iat>600||c.exp-c.iat>600)return false;
+  const r=await fetcher(ISS+'/.well-known/jwks',{redirect:'error',signal:AbortSignal.timeout(6000)});
+  if(!r.ok)return false;const text=await r.text();if(text.length>100000)return false;
+  const jwk=JSON.parse(text).keys?.find(k=>k.kid===head.kid&&k.kty==='RSA'&&(!k.alg||k.alg==='RS256')&&(!k.use||k.use==='sig'));
+  if(!jwk)return false;const key=await crypto.subtle.importKey('jwk',jwk,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
+  return await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,bytes(s),new TextEncoder().encode(h+'.'+p));
+ }catch{return false}
+}
+function validEnv(env){return env?.TI_COLLECTOR_PILOT==='enabled'&&!!env.COLLECTOR}
+export class PilotCollector{
+ constructor(ctx,env){this.collector=new PersistentCollector(sqliteStorageAdapter(ctx.storage));this.env=env}
+ async alarm(){if(validEnv(this.env))await this.collector.run();else await this.collector.stop()}
+ async fetch(request){const u=new URL(request.url);if(!validEnv(this.env))return reply({error:'disabled'},404);
+  if(request.method==='GET'&&u.pathname==='/status'&&SYMBOLS.includes(u.searchParams.get('symbol')))return reply(await this.collector.status(u.searchParams.get('symbol')));
+  // Internal stub only. Public Worker verifies identity before creating this request.
+  if(request.method==='POST'&&u.pathname==='/start-once'&&Date.now()<DEADLINE){
+   try{const p=await request.json();const started=await this.collector.seed(p,{id:PILOT_ID,deadline:DEADLINE});return reply({pilotId:PILOT_ID,started,alreadyUsed:!started})}
+   catch(e){return reply({error:'pilot seed or state rejected',detail:String(e.message).slice(0,120)},409)}
+  }
+  return reply({error:'not found'},404)
+ }
+}
+export async function pilotResponse(request,env,{fetcher=fetch,clock=Date.now,seedReader=previewResponse}={}){
+ const u=new URL(request.url);if(!u.pathname.startsWith('/collector-pilot/'))return null;
+ if(u.hostname!==HOST||!validEnv(env))return reply({error:'not found'},404);
+ if(request.method==='GET'&&u.pathname==='/collector-pilot/health'&&!u.search)return reply({schema:'ti-pilot-health-1',pilotId:PILOT_ID,deadline:DEADLINE,configured:true});
+ if(request.method==='GET'&&u.pathname==='/collector-pilot/status'&&u.searchParams.getAll('symbol').length===1&&[...u.searchParams.keys()].every(k=>k==='symbol')&&SYMBOLS.includes(u.searchParams.get('symbol'))){
+  const stub=env.COLLECTOR.getByName('trading-collector-singleton');return stub.fetch('https://internal/status?symbol='+u.searchParams.get('symbol'));
+ }
+ if(request.method!=='POST'||u.pathname!=='/collector-pilot/start'||u.search||clock()>=DEADLINE)return reply({error:'not found'},404);
+ const a=request.headers.get('Authorization')??'';if(!a.startsWith('Bearer ')||!await verifyIdentity(a.slice(7),fetcher,clock()))return reply({error:'not authorized'},403);
+ // Replays cannot rearm; fixed immutable original input, never a caller-provided seed.
+ const stub=env.COLLECTOR.getByName('trading-collector-singleton');
+ const status=await stub.fetch('https://internal/status?symbol=BTCUSDT');if(!status.ok)return reply({error:'storage unavailable'},503);
+ if((await status.json()).control.pilotId)return reply({pilotId:PILOT_ID,started:false,alreadyUsed:true});
+ try{
+  const seeds=[];for(const s of SYMBOLS){
+   const historic=seedReader(new Request('https://'+HOST+'/chart-preview/data/'+s+'.json'));
+   if(!historic?.ok)throw Error('historical seed unavailable');seeds.push(await historic.json());
+   const roll=await fetcher('https://raw.githubusercontent.com/'+REPO+'/'+SEED_REF+'/market-rolling/'+s+'.json',{redirect:'error',signal:AbortSignal.timeout(8000)});
+   if(!roll.ok)throw Error('rolling seed unavailable');const text=await roll.text();if(text.length>2000000)throw Error('seed too large');seeds.push(JSON.parse(text));
+  }
+  return stub.fetch('https://internal/start-once',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(seeds)});
+ }catch(e){return reply({error:'seed fetch failed',detail:String(e.message).slice(0,120)},502)}
+}

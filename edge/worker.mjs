@@ -1,6 +1,8 @@
 import {previewResponse} from './preview-page.mjs';
 import {livePreviewResponse} from './live-preview.mjs';
 import {handleKline} from './proxy-kline.mjs';
+import {pilotResponse} from './collector-pilot.mjs';
+export {PilotCollector} from './collector-pilot.mjs';
 // Trading Intelligence: read-only on-demand history, no account API and no secrets.
 // Cloudflare Worker module; the deployed upstream still requires a real connectivity test.
 const origin='https://justindamm2002-cyber.github.io';
@@ -94,4 +96,4 @@ export function createHandler({fetcher=fetch,clock=Date.now,cache=null,sleep=ms=
     }catch(e){return response({error:'Bitunix history unavailable or invalid',detail:String(e.message).slice(0,120)},502)}
   };
 }
-export default {fetch(request){const preview=livePreviewResponse(request)||previewResponse(request);if(preview)return preview;return createHandler({cache:globalThis.caches?.default??null})(request)}};
+export default {async fetch(request,env){const preview=livePreviewResponse(request)||previewResponse(request);if(preview)return preview;const pilot=await pilotResponse(request,env);if(pilot)return pilot;return createHandler({cache:globalThis.caches?.default??null})(request)}};
