@@ -1,0 +1,64 @@
+name: Chart-first read-only Bitunix probe
+on:
+  push:
+    branches: [chart-first-data-probe]
+    paths: ['.github/workflows/chart-first-data-probe.yml']
+  workflow_dispatch:
+permissions: {}
+jobs:
+  public-market-data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Validate real public REST history
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, time, urllib.parse, urllib.request, datetime, sys
+          endpoint = 'https://fapi.bitunix.com/api/v1/futures/market/kline'
+          origin = 'https://justindamm2002-cyber.github.io'
+          steps = {'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000,'1w':604800000}
+          results = []
+          failures = 0
+          def page(symbol, tf, before=None):
+              params = {'symbol':symbol,'interval':tf,'type':'LAST_PRICE','limit':200}
+              if before is not None: params['endTime'] = before
+              req = urllib.request.Request(endpoint+'?'+urllib.parse.urlencode(params),headers={'Origin':origin,'User-Agent':'Trading-Chart-ReadOnly-Diagnostic/1.0'})
+              with urllib.request.urlopen(req,timeout=6) as res:
+                  cors=res.headers.get('Access-Control-Allow-Origin')
+                  data=json.loads(res.read(512000))
+              if data.get('code')!=0 or not isinstance(data.get('data'),list) or len(data['data'])>200: raise ValueError('invalid API envelope')
+              rows=sorted(data['data'],key=lambda x:int(x['time']))
+              ts=[int(x['time']) for x in rows]
+              step=steps[tf]
+              if any(b-a!=step for a,b in zip(ts,ts[1:])): raise ValueError('duplicate or gap')
+              if before is not None and ts and ts[-1]+step!=before: raise ValueError('exclusive cursor not adjacent')
+              if any(x.get('type','LAST_PRICE')!='LAST_PRICE' for x in rows): raise ValueError('unexpected price type')
+              if ts and ts[-1]+step>int(time.time()*1000)+5000: raise ValueError('forming candle in history')
+              bad=sum(float(x['low'])>min(float(x['open']),float(x['close'])) or float(x['high'])<max(float(x['open']),float(x['close'])) for x in rows)
+              if any(float(x['low'])<=0 or float(x['high'])<float(x['low']) or float(x['baseVol'])<0 for x in rows): raise ValueError('invalid OHLCV')
+              return ts,bad,cors
+          for symbol in ('BTCUSDT','SOLUSDT'):
+              for tf,step in steps.items():
+                  try:
+                      ts,bad,cors=page(symbol,tf)
+                      if not ts: raise ValueError('empty first page')
+                      initial=ts[:]
+                      pages=1
+                      for i in range(4 if tf in ('1m','5m') else 1):
+                          time.sleep(.35)
+                          older,extra,_=page(symbol,tf,ts[0])
+                          if not older: break
+                          ts=older+ts;bad+=extra;pages+=1
+                      result={'symbol':symbol,'tf':tf,'pages':pages,'bars':len(ts),'first_ms':ts[0],'last_close_ms':ts[-1]+step,'grid_offset_ms':ts[0]%step,'bounds_warnings':bad,'cors_header':cors}
+                      if tf=='1w': result['weekly_open_utc']=datetime.datetime.fromtimestamp(initial[-1]/1000,datetime.timezone.utc).isoformat()
+                      results.append(result);print(json.dumps(result),flush=True)
+                      failures=0
+                  except Exception as e:
+                      failures+=1
+                      result={'symbol':symbol,'tf':tf,'error':str(e)[:200]};results.append(result);print(json.dumps(result),flush=True)
+                      if failures>=3: print('STOP: three consecutive failures');sys.exit(1)
+                  time.sleep(.35)
+          print('SUMMARY '+json.dumps({'pairs_tested':len(results),'errors':sum('error' in x for x in results),'observed_at':datetime.datetime.now(datetime.timezone.utc).isoformat()}))
+          if any('error' in x for x in results): sys.exit(1)
+          PY
