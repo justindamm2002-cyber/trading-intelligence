@@ -34,12 +34,12 @@ jobs:
           console.log('SCOPE_OK live candidate restricted to preview host and read-only route');
           const b=await chromium.launch({channel:'chrome',headless:true,args:['--no-sandbox']});
           try{
-            for(const scenario of ['fresh','stale','fallback','monday-start','bridge','switch']){
-              const stale=scenario==='stale';
+            for(const scenario of ['fresh','stale','fallback','monday-start','bridge','switch','repair']){
+              const stale=scenario==='stale'||scenario==='repair';
               const p=await b.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
               const errors=[],unexpected=[],github=[],subscriptions=[];
               p.on('pageerror',e=>errors.push(e.message));
-              const monday=Date.UTC(2026,11,14,0,1,1),wall=scenario==='monday-start'?monday:seedAsOf+(stale?3600000:1000);let rollover=scenario==='monday-start',activeSocket=null,repairAt=0;
+              const monday=Date.UTC(2026,11,14,0,1,1),wall=scenario==='monday-start'?monday:seedAsOf+(stale?3600000:1000);let rollover=scenario==='monday-start',activeSocket=null,repairAt=0;const repairRequests=[];
               await p.addInitScript(t=>{window.__clock=t;Date.now=()=>window.__clock},wall);
               await p.routeWebSocket('wss://fapi.bitunix.com/public/',socket=>{
                 activeSocket=socket;const awaitableClock=()=>repairAt?repairAt+1000:rollover?monday:wall;socket.onMessage(msg=>{
@@ -52,6 +52,13 @@ jobs:
               await p.route('**/*',async r=>{
                 const u=new URL(r.request().url());
                 if(u.origin===host){
+                  if(u.pathname==='/kline'&&scenario==='repair'){
+                    repairRequests.push(u.href);
+                    const t=u.searchParams.get('interval'),cut=+u.searchParams.get('endTime');
+                    if(t!=='5m')return r.fulfill({status:429,headers:{'Retry-After':'60'},body:'rate limited'});
+                    const d=JSON.parse(fs.readFileSync('preview-data/market-rolling/SOLUSDT.json','utf8')),rows=d.frames['5m'].data.slice(-200),shift=cut-(+rows.at(-1).time+300000);
+                    return r.fulfill({status:200,headers:{'X-TI-Kline-AsOf':String(wall),'Content-Type':'application/json'},body:JSON.stringify({code:0,data:rows.map(x=>({...x,time:String(+x.time+shift)}))})});
+                  }
                   const req=new Request(u.href),res=livePreviewResponse(req)||previewResponse(req);
                   if(res)return r.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:await res.text()});
                   return r.fulfill({status:404,body:'not found'});
@@ -69,13 +76,34 @@ jobs:
                 }
                 unexpected.push(u.href);return r.abort();
               });
-              await p.goto(url,{waitUntil:'domcontentloaded'});
+              await p.goto(url+(scenario==='repair'?'?repair=1':''),{waitUntil:'domcontentloaded'});
               await p.waitForFunction("data.symbol==='SOLUSDT' && data.frames['1w']?.bars.length===200 && $('liveContent').style.display!=='none'");
               await p.waitForFunction("$('liveQuote').textContent.includes('57.30')");
               assert((await p.evaluate("data.frames['1m'].bars.length"))>=821);
               assert((await p.evaluate("data.frames['5m'].bars.length"))>=604);
               assert.equal(await p.evaluate("Object.keys(data.frames).length"),9);
               assert.match(await p.locator('#liveStatus').innerText(),/LIVE-TEST/);
+              if(scenario==='repair'){
+                await p.waitForFunction("$('liveStatus').textContent.includes('gezielter REST')");
+                assert.equal(await p.evaluate("data.frames['5m'].end+1"),Math.floor(wall/300000)*300000);
+                assert.equal(await p.evaluate("data.frames['1m'].end+1"),Math.floor(seedAsOf/60000)*60000);
+                assert.equal(await p.locator('#rawExport').isEnabled(),false);
+                assert.equal(repairRequests.length,1);
+                await p.locator('#tabs button[data-tf=\"1m\"]').click();
+                await p.waitForFunction("!$('staleBanner').hidden");
+                assert.equal(repairRequests.length,1,'no parallel or rapid TF fetch');
+                await p.evaluate(t=>{window.__clock=t},wall+61000);
+                activeSocket.send(JSON.stringify({symbol:'SOLUSDT',ch:'market_kline_1min',ts:wall+61000,data:{o:'57.2',h:'57.4',l:'57.1',c:'57.3',b:'500'}}));
+                await p.waitForTimeout(1200);
+                await p.waitForFunction("$('depthStatus').textContent.includes('HTTP 429')");
+                assert.equal(repairRequests.length,2);
+                await p.locator('#refreshLive').click();await p.waitForTimeout(400);
+                assert.equal(repairRequests.length,2,'429 must not cause retry burst');
+                assert.equal(await p.locator('#staleBanner').isVisible(),true);
+                assert.equal(await p.evaluate("data.frames['5m'].end+1"),Math.floor(wall/300000)*300000);
+                console.log('REPAIR_OK one selected native, independent frame cutoffs, bounded 429, no regression');
+                assert.equal(unexpected.length,0);assert.equal(errors.length,0,JSON.stringify(errors));await p.close();continue;
+              }
               if(stale){
                 assert.match(await p.locator('#liveStatus').innerText(),/Kerzen fehlen\/veraltet/);
                 assert.match(await p.locator('#price').innerText(),/historisch/);

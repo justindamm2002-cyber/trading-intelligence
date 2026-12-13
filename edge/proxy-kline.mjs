@@ -1,5 +1,6 @@
 // Read-only bounded pagination for the existing history worker.
 const ORIGIN='https://justindamm2002-cyber.github.io';
+const PREVIEW='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev';
 const UPSTREAM='https://fapi.bitunix.com/api/v1/futures/market/kline';
 const STEPS={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000,'1w':604800000};
 const ALLOWED=new Set(['symbol','interval','type','endTime','limit']);
@@ -9,7 +10,9 @@ let recent=[],active=0,cooldownUntil=0;
 export async function handleKline(request,fetcher=fetch,cache=null,now=Date.now()){
  const u=new URL(request.url),p=u.searchParams;
  if(u.pathname!=='/kline')return response({error:'not found'},404);
- if(request.headers.get('Origin')!==ORIGIN)return response({error:'origin not allowed'},403);
+ const origin=request.headers.get('Origin');
+ const previewSameOrigin=u.origin===PREVIEW&&(origin===PREVIEW||(!origin&&request.headers.get('Sec-Fetch-Site')==='same-origin'));
+ if(origin!==ORIGIN&&!previewSameOrigin)return response({error:'origin not allowed'},403);
  if(request.method!=='GET')return response({error:'GET only'},405,{'Allow':'GET'});
  for(const k of p.keys())if(!ALLOWED.has(k)||p.getAll(k).length!==1)return response({error:'invalid parameters'},400);
  const symbol=p.get('symbol'),tf=p.get('interval'),step=STEPS[tf],type=p.get('type')??'LAST_PRICE',limit=Number(p.get('limit')??'200');
@@ -35,7 +38,7 @@ export async function handleKline(request,fetcher=fetch,cache=null,now=Date.now(
   const buf=new Uint8Array(size);let pos=0;for(const c of chunks){buf.set(c,pos);pos+=c.byteLength}const payload=JSON.parse(new TextDecoder().decode(buf));
   if([10005,10006].includes(payload?.code)){cooldownUntil=Date.now()+30000;return response({error:'upstream rate limited',code:payload.code},429,{'Retry-After':'30'})}
   if(payload?.code!==0||!Array.isArray(payload.data)||payload.data.length>limit)return response({error:'upstream payload invalid'},502);
-  const out=response(payload,200,{'Cache-Control':'public, max-age='+ (end===null?10:60)});
+  const out=response(payload,200,{'Cache-Control':'public, max-age='+ (end===null?10:60),'X-TI-Kline-AsOf':String(now)});
   if(cache)try{await cache.put(cacheKey,out.clone())}catch{}
   return out;
  }catch(e){return response({error:'upstream unavailable',stage:e?.name==='TimeoutError'?'timeout':'fetch-or-decode'},502)}finally{active--}
