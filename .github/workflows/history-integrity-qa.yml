@@ -1,0 +1,47 @@
+name: LiveBridge history integrity diagnostic
+on:
+  push:
+    branches: [livebridge-06-history-audit]
+    paths: ['.github/workflows/history-integrity-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Test official backward pagination and examine OHLC integrity
+        run: |
+          python - <<'PY'
+          import urllib.request, urllib.parse, json, time, math, collections, statistics
+          url='https://fapi.bitunix.com/api/v1/futures/market/kline'
+          def get(symbol,interval,end):
+              q=urllib.parse.urlencode(dict(symbol=symbol,interval=interval,endTime=end,limit=200,type='LAST_PRICE'))
+              with urllib.request.urlopen(urllib.request.Request(url+'?'+q,headers={'User-Agent':'TI-History-QA'}),timeout=15) as r:
+                  p=json.load(r)
+              assert p['code']==0,p
+              time.sleep(.2)
+              return sorted(p['data'],key=lambda x:int(x['time']))
+          def bad(b):
+              o,h,l,c=map(float,(b['open'],b['high'],b['low'],b['close']))
+              return max(o,c)>h or min(o,c)<l
+          for sym in ['BTCUSDT','SOLUSDT']:
+              for tf,step,pages in [('1m',60000,4),('5m',300000,3)]:
+                  end=int(time.time()*1000)//step*step
+                  rows=[]
+                  for i in range(pages):
+                      page=get(sym,tf,end)
+                      assert len(page)==200,(sym,tf,i,len(page))
+                      ts=[int(b['time']) for b in page]
+                      assert ts[-1]+step==end,(sym,tf,i,'end',ts[-1],end)
+                      assert all(b-a==step for a,b in zip(ts,ts[1:])),(sym,tf,'gap')
+                      rows=page+rows
+                      end=ts[0]
+                  ts=[int(b['time']) for b in rows]
+                  assert len(set(ts))==len(ts) and all(b-a==step for a,b in zip(ts,ts[1:]))
+                  defects=[b for b in rows if bad(b)]
+                  magnitudes=[max(float(b['open'])-float(b['high']),float(b['close'])-float(b['high']),float(b['low'])-float(b['open']),float(b['low'])-float(b['close']),0)/float(b['close'])*10000 for b in defects]
+                  print('PAGINATION_OK',sym,tf,len(rows),'contiguous',flush=True)
+                  print('OHLC_AUDIT',sym,tf,len(defects),'of',len(rows),'max_error_bps',round(max(magnitudes,default=0),4),'median_error_bps',round(statistics.median(magnitudes),4) if magnitudes else 0,flush=True)
+          PY
