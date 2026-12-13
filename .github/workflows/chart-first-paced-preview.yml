@@ -1,0 +1,51 @@
+name: Chart-first paced preview acceptance
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/chart-first-paced-preview.yml']
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Bounded live preview check, stop on rate limit or upstream failure
+        run: |
+          python3 - <<'PY'
+          import urllib.request,urllib.error,urllib.parse,json,time
+          host='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev'
+          origin='https://justindamm2002-cyber.github.io'
+          def get(path):
+              req=urllib.request.Request(host+path,headers={'Origin':origin,'User-Agent':'Trading-Chart-ReadOnly-Diagnostic/1.0'})
+              try: r=urllib.request.urlopen(req,timeout=12)
+              except urllib.error.HTTPError as e: r=e
+              p=json.loads(r.read(300000))
+              return r.status,p,r.headers
+          status,p,h=get('/health')
+          print('HEALTH '+json.dumps({'status':status,'body':p}),flush=True)
+          assert status==200 and p.get('kline') is True
+          total=0
+          for symbol,tf,step,count in [('BTCUSDT','1m',60000,5),('SOLUSDT','1m',60000,5),('BTCUSDT','1w',604800000,2),('SOLUSDT','1w',604800000,2)]:
+              offset=345600000 if tf=='1w' else 0
+              end=(int(time.time()*1000)-offset)//step*step+offset
+              rows=[]
+              for i in range(count):
+                  time.sleep(2)
+                  q=urllib.parse.urlencode(dict(symbol=symbol,interval=tf,type='LAST_PRICE',limit=200,endTime=end))
+                  status,p,h=get('/kline?'+q)
+                  if status!=200:
+                      print('STOP '+json.dumps({'symbol':symbol,'tf':tf,'page':i+1,'status':status,'body':p,'retryAfter':h.get('Retry-After'),'barsBeforeFailure':total+len(rows)}),flush=True)
+                      raise SystemExit(1)
+                  assert h.get('Access-Control-Allow-Origin')==origin
+                  a=sorted(p['data'],key=lambda x:int(x['time']))
+                  t=[int(x['time']) for x in a]
+                  assert a and len(a)<=200 and t[-1]+step==end
+                  assert all((x-offset)%step==0 for x in t)
+                  assert all(y-x==step for x,y in zip(t,t[1:]))
+                  rows=t+rows;end=t[0]
+                  if len(a)<200: break
+              assert len(rows)>= (1000 if tf=='1m' else 200)
+              total+=len(rows)
+              print('PASS '+json.dumps({'symbol':symbol,'tf':tf,'bars':len(rows)}),flush=True)
+          print('SUMMARY '+json.dumps({'bars':total,'pairs':4}),flush=True)
+          PY
