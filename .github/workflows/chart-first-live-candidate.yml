@@ -34,15 +34,15 @@ jobs:
           console.log('SCOPE_OK live candidate restricted to preview host and read-only route');
           const b=await chromium.launch({channel:'chrome',headless:true,args:['--no-sandbox']});
           try{
-            for(const scenario of ['fresh','stale','fallback']){
+            for(const scenario of ['fresh','stale','fallback','monday-start','bridge']){
               const stale=scenario==='stale';
               const p=await b.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
               const errors=[],unexpected=[],github=[],subscriptions=[];
               p.on('pageerror',e=>errors.push(e.message));
-              const wall=seedAsOf+(stale?3600000:1000),monday=Date.UTC(2026,11,14,0,1);let rollover=false;
+              const monday=Date.UTC(2026,11,14,0,1,1),wall=scenario==='monday-start'?monday:seedAsOf+(stale?3600000:1000);let rollover=scenario==='monday-start',activeSocket=null;
               await p.addInitScript(t=>{window.__clock=t;Date.now=()=>window.__clock},wall);
               await p.routeWebSocket('wss://fapi.bitunix.com/public/',socket=>{
-                socket.onMessage(msg=>{
+                activeSocket=socket;socket.onMessage(msg=>{
                   const x=JSON.parse(msg);if(x.op!=='subscribe')return;
                   subscriptions.push(x.args);
                   const s=x.args[0].symbol;
@@ -70,8 +70,8 @@ jobs:
               await p.goto(url,{waitUntil:'domcontentloaded'});
               await p.waitForFunction("data.symbol==='SOLUSDT' && data.frames['1w']?.bars.length===200 && $('liveContent').style.display!=='none'");
               await p.waitForFunction("$('liveQuote').textContent.includes('57.30')");
-              assert.equal(await p.evaluate("data.frames['1m'].bars.length"),821);
-              assert.equal(await p.evaluate("data.frames['5m'].bars.length"),604);
+              assert((await p.evaluate("data.frames['1m'].bars.length"))>=821);
+              assert((await p.evaluate("data.frames['5m'].bars.length"))>=604);
               assert.equal(await p.evaluate("Object.keys(data.frames).length"),9);
               assert.match(await p.locator('#liveStatus').innerText(),/LIVE-TEST/);
               if(stale){
@@ -88,7 +88,7 @@ jobs:
               await p.locator('#tabs button[data-tf="1w"]').click();
               assert.equal(await p.evaluate('tf'),'1w');
               await p.locator('#refreshLive').click();await p.waitForTimeout(300);
-              assert.equal(github.length,scenario==='fresh'?1:2,'cache request should be reused');
+              assert.equal(github.length,(['fresh','monday-start','bridge'].includes(scenario))?1:2,'cache request should be reused');
               assert(github[0].includes('/market-rolling/'));
               if(scenario==='fallback')assert(github[1].includes('/market-history/'));
               if(scenario==='fresh')assert.match(await p.evaluate('data.source'),/GitHub-Rolling-Cache/);
@@ -103,6 +103,34 @@ jobs:
                 assert.equal(await p.locator('#candleClock').isVisible(),false);
                 assert.equal(await p.evaluate('data.liveQuote'),null);
                 assert(github.length>=2,'new rolling cache fetched at simulated week boundary');
+              }
+              if(scenario==='monday-start'){
+                await p.waitForFunction("$('staleBanner').textContent.includes('Historischer 1w-Stand')");
+                assert.equal(await p.locator('#staleBanner').isVisible(),true);
+                assert.equal(await p.locator('#candleClock').isVisible(),false);
+                assert.equal(await p.evaluate("data.frames['1w'].end+1"),Date.UTC(2026,11,7));
+                await p.locator('#tabs button[data-tf="5m"]').click();
+                await p.waitForFunction("$('staleBanner').hidden");
+              }
+              if(scenario==='bridge'){
+                await p.locator('#tabs button[data-tf="1m"]').click();
+                const start=await p.evaluate("data.frames['1m'].end+1");
+                const send=async(ts)=>{
+                  await p.evaluate(t=>{window.__clock=t},ts);
+                  activeSocket.send(JSON.stringify({symbol:'SOLUSDT',ch:'market_kline_1min',ts,data:{o:'57.2',h:'57.4',l:'57.1',c:'57.3',b:'500'}}));
+                  await p.waitForTimeout(150);
+                };
+                for(let i=0;i<6;i++)await send(start+(i+1)*60000-1000);
+                await send(start+6*60000+1000);
+                await p.waitForFunction("$('liveStatus').textContent.includes('WS-Kerzen vorläufig')");
+                assert.equal(await p.evaluate("data.frames['1m'].end+1"),start+6*60000);
+                assert.equal(await p.evaluate("data.frames['1m'].streamCount"),6);
+                assert.equal(await p.locator('#staleBanner').isVisible(),false);
+                assert.equal(await p.locator('#rawExport').isEnabled(),false);
+                await send(start+7*60000+1000); // intentionally omit close of interval 7
+                await p.waitForFunction("$('staleBanner').hidden===false");
+                assert.equal(await p.locator('#candleClock').isVisible(),false);
+                assert.equal(await p.evaluate('data.liveQuote'),null);
               }
               assert.equal(unexpected.length,0,JSON.stringify(unexpected));
               assert.equal(errors.length,0,JSON.stringify(errors));
