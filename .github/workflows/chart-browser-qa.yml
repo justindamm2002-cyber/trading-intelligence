@@ -3,6 +3,9 @@ on:
   push:
     paths:
       - '.github/workflows/chart-browser-qa.yml'
+      - 'index.html'
+      - 'edge/**'
+      - 'edge-config.json'
   workflow_dispatch:
 permissions:
   contents: read
