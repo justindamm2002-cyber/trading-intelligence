@@ -4,7 +4,7 @@ export const CAPS={'1m':3002,'5m':2002,'15m':1000,'1h':1000,'4h':1000,'1d':1000,
 export const SYMBOLS=['BTCUSDT','SOLUSDT'];
 export const JOBS=Object.keys(STEPS).flatMap(t=>SYMBOLS.map(s=>s+':'+t));
 export const PERIOD=15000,LEASE=30*60000,MAX_CALLS=120;
-const OFF=345600000,VENUE='bitunix-futures-last',URL='https://fapi.bitunix.com/api/v1/futures/market/kline';
+const OFF=345600000,VENUE='bitunix-futures-last',UPSTREAM='https://fapi.bitunix.com/api/v1/futures/market/kline';
 export const cut=(t,now)=>Math.floor((now-(t==='1w'?OFF:0))/STEPS[t])*STEPS[t]+(t==='1w'?OFF:0);
 function num(x){if(x===null||x===undefined||typeof x==='boolean'||x==='')throw Error('missing number');const n=Number(x);if(!Number.isFinite(n))throw Error('bad number');return n}
 export function rowsOf(p,t,stamp,cap=200,expected=null){
@@ -25,7 +25,7 @@ export async function fetchFrame(s,t,end,fetcher=fetch,clock=Date.now){
  if(!SYMBOLS.includes(s)||!Object.hasOwn(STEPS,t)||cut(t,end)!==end)throw Error('invalid request');
  const stamp=clock();if(end>stamp)throw Error('future cutoff');
  const q=new URLSearchParams({symbol:s,interval:t,type:'LAST_PRICE',endTime:String(end),limit:'200'});
- const r=await fetcher(URL+'?'+q,{redirect:'manual',signal:AbortSignal.timeout(6000),headers:{Accept:'application/json'}});
+ const r=await fetcher(UPSTREAM+'?'+q,{redirect:'manual',signal:AbortSignal.timeout(6000),headers:{Accept:'application/json'}});
  const hint=retryMs(r.headers.get('Retry-After'),clock());
  if(r.status===429)throw new RateLimited(hint);
  if(!r.ok)throw Error('HTTP '+r.status);
@@ -68,11 +68,11 @@ export class PersistentCollector{
   });
  }
  async arm(){const now=this.clock();
-  await this.storage.transaction(async tx=>{const c=await tx.get('control')??state0();if(c.leaseUntil>now)throw Error('already armed');if(c.retryAt>now)throw Error('cooldown active');
+  await this.storage.transaction(async tx=>{const c=await tx.get('control')??state0();if(c.leaseUntil>now)throw Error('already armed');if(c.pending||c.retryAt>now)throw Error('pending request or cooldown active');
    c.leaseUntil=now+LEASE;c.leaseCalls=0;c.nextAt=now;await tx.put('control',c);await tx.setAlarm(now);
   });
  }
- async stop(){await this.storage.transaction(async tx=>{const c=await tx.get('control')??state0();c.leaseUntil=0;await tx.put('control',c);await tx.deleteAlarm()})}
+ async stop(){await this.storage.transaction(async tx=>{const c=await tx.get('control')??state0();c.leaseUntil=0;if(c.pending)c.retryAt=Math.max(c.retryAt,this.clock()+600000);await tx.put('control',c);if(c.pending)await tx.setAlarm(c.retryAt);else await tx.deleteAlarm()})}
  async run(){
   if(this.running)return;this.running=true;
   try{
@@ -80,6 +80,7 @@ export class PersistentCollector{
    // Reserve before upstream I/O: crash/retry cannot immediately duplicate the request.
    const job=await this.storage.transaction(async tx=>{
     const c=await tx.get('control')??state0();
+    if(c.pending){if(now<c.pending.at+15000){await tx.setAlarm(c.pending.at+15000);return null}c.streak=Math.min(5,c.streak+1);c.retryAt=Math.max(c.retryAt,now+600000);c.lastError={job:c.pending.j,at:now,reason:'interrupted request; conservative cooldown'};delete c.pending;await tx.put('control',c)}
     if(now>=c.leaseUntil||c.leaseCalls>=MAX_CALLS){await tx.deleteAlarm();return null}
     const next=Math.max(c.nextAt,c.retryAt);
     if(now<next){await tx.setAlarm(Math.min(next,c.leaseUntil));return null}
@@ -93,8 +94,7 @@ export class PersistentCollector{
    const [s,t]=job.j.split(':');let result,error;
    try{result=await fetchFrame(s,t,job.end,this.fetcher,this.clock)}catch(e){error=e}
    await this.storage.transaction(async tx=>{
-    const c=await tx.get('control')??state0();if(c.leaseUntil!==job.leaseUntil)return;
-    const wall=this.clock();
+    const c=await tx.get('control')??state0();const wall=this.clock();if(c.leaseUntil!==job.leaseUntil){if(c.pending?.leaseUntil===job.leaseUntil){if(error)c.retryAt=Math.max(c.retryAt,wall+Math.max(600000,error.retryMs??0));delete c.pending;await tx.put('control',c);await tx.deleteAlarm()}return;}
     if(error){c.streak=Math.min(5,c.streak+1);c.retryAt=wall+Math.max(Math.min(600000,60000*2**(c.streak-1)),error.retryMs??0);c.lastError={job:job.j,at:wall,reason:String(error.message).slice(0,120)}}
     else{
      const prev=await tx.get(frameKey(job.j))??[],a=mergeRows(prev,result.rows,t);
