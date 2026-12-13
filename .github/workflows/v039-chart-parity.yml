@@ -1,0 +1,48 @@
+name: V039 chart parity on captured public input
+on:
+  push:
+    branches: [v039-public-input-export]
+    paths: ['.github/workflows/v039-chart-parity.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v039-public-market-input
+          path: capture
+          run-id: 49113638637
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Evaluate exact public chart implementation on same captured input
+        run: |
+          mkdir -p parity
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import crypto from 'node:crypto';
+          import assert from 'node:assert/strict';
+          const html=fs.readFileSync('index.html','utf8');
+          const code=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(x=>x[1]).find(x=>x.includes('const TI ='));
+          const mod={exports:{}};new Function('module',code.slice(code.indexOf('const TI ='),code.indexOf('/* Runs inside')))(mod);const TI=mod.exports;
+          const m=JSON.parse(fs.readFileSync('capture/manifest.json','utf8')),out={};
+          for(const symbol of ['BTCUSDT','SOLUSDT']){
+            const get=k=>{const n=symbol+'-'+k+'.json',b=fs.readFileSync('capture/'+n);assert.equal(crypto.createHash('sha256').update(b).digest('hex'),m[n].sha256);return JSON.parse(b)};
+            const p=get('fresh'),d=get('depth'),rows=Object.fromEntries(Object.entries(TI.native).map(([t,step])=>[t,TI.decode(p.frames[t],step,p.asof)]));
+            for(const t of ['1m','5m'])rows[t]=TI.joinHistory(TI.decode(d.frames[t],TI.native[t],d.asof),rows[t],TI.native[t],t==='1m'?800:600);
+            rows['3m']=TI.aggregate(rows['1m'],3,60000);rows['10m']=TI.aggregate(rows['5m'],2,300000);
+            out[symbol]={};
+            for(const [t,a] of Object.entries(rows)){const f=TI.frame(a,TI.native[t]??(t==='3m'?180000:600000));out[symbol][t]={n:a.length,end:f.end,close:f.bars.at(-1).c,rsi:f.rsi,atr:f.atr,relvol:f.relvol,ema21:f.bars.at(-1).ema21,ema50:f.bars.at(-1).ema50,ema200:f.ema200,macd:f.bars.at(-1).macd,signal:f.bars.at(-1).signal,hist:f.hist.at(-1),boundsCount:f.boundsCount,profile:f.profile};console.log('CHART_PARITY_INPUT',symbol,t,a.length);}
+          }
+          fs.writeFileSync('parity/chart_values.json',JSON.stringify(out,null,2));
+          fs.writeFileSync('parity/index.html',html);
+          fs.writeFileSync('parity/provenance.json',JSON.stringify({input_run:49113638637,chart_sha:crypto.createHash('sha256').update(html).digest('hex'),input_manifest:m},null,2));
+          JS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v039-chart-parity
+          path: parity/
+          retention-days: 1
