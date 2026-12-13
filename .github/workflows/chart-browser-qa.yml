@@ -318,7 +318,15 @@ jobs:
               assert((await p5.locator('#reviewStatus').innerText()).includes('aktuelle Analyse ausgeblendet'));
               assert.equal(await p5.locator('#reviewFrames .level').count(),0);
               await p5.locator('#reset').click();assert.equal(await p5.locator('#reviewFrames .level').count(),8);
-              await p5.locator('#archive').click({force:true}).catch(async()=>{await p5.locator('#archive').evaluate(e=>e.click())});
+              if(process.env.GITHUB_REF_NAME==='v039-visual-analyst-review'){
+                fs.mkdirSync('/tmp/ti-visual-preview',{recursive:true});
+                fs.writeFileSync('/tmp/ti-visual-preview/index.html',html);
+                fs.writeFileSync('/tmp/ti-visual-preview/fixture-sol.json',JSON.stringify(fresh));
+                await p5.screenshot({path:'/tmp/ti-visual-preview/mobile.png',fullPage:true});
+              }
+              await p5.getByText('Datenstatus & Export',{exact:true}).click();
+              await p5.locator('#archive').click();
+              assert(await p5.evaluate(()=>data===initial));
               assert((await p5.locator('#reviewStatus').innerText()).includes('Archiv / Import, nicht live'));
               assert((await p5.locator('#reviewMomentum').innerText()).includes('Kreuzprüfung nicht vollständig möglich'));
               assert.deepEqual(err5,[]);
@@ -327,3 +335,12 @@ jobs:
             }finally{if(browser)await browser.close();server.close()}
           })().catch(e=>{console.error(e);process.exit(1)});
           JS
+
+      - name: Save preview for review only
+        if: github.ref_name == 'v039-visual-analyst-review' && success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-analyst-review-preview
+          path: /tmp/ti-visual-preview/
+          if-no-files-found: error
+          retention-days: 7
