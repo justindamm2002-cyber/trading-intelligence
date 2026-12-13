@@ -1,0 +1,14 @@
+name: Chart-first persistent collector candidate (offline)
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['qa/persistent-collector.mjs','qa/test-persistent-collector.mjs','.github/workflows/chart-first-persistent-collector.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test qa/test-persistent-collector.mjs
