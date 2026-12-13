@@ -118,3 +118,5 @@ jobs:
           retention-days: 7
 
 # Original-engine private bridge acceptance capture; manual one-off, no deployment.
+
+# Phase 7 service candidate: one further independent historical acceptance capture.
