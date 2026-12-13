@@ -1,0 +1,96 @@
+name: Chart-first isolated live candidate validation
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/chart-first-live-candidate.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --prefix /tmp/ti-qa playwright --no-audit --no-fund
+      - name: Validate cache and WebSocket separation in controlled mobile browser
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {createRequire} from 'node:module';
+          import fs from 'node:fs';
+          import vm from 'node:vm';
+          import {livePreviewResponse} from './edge/live-preview.mjs';
+          import {previewResponse} from './edge/preview-page.mjs';
+          const {chromium}=createRequire(import.meta.url)('/tmp/ti-qa/node_modules/playwright');
+          const host='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev';
+          const url=host+'/chart-live-preview/';
+          const seedAsOf=1797198255127;
+          const pageResponse=livePreviewResponse(new Request(url));
+          assert.equal(pageResponse.status,200);
+          assert.equal(livePreviewResponse(new Request('https://trading-intelligence-history.justindamm2002.workers.dev/chart-live-preview/')),null);
+          assert.equal(livePreviewResponse(new Request(url,{method:'POST'})).status,405);
+          const html=await pageResponse.text();
+          for(const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g))new vm.Script(m[1]);
+          console.log('SCOPE_OK live candidate restricted to preview host and read-only route');
+          const b=await chromium.launch({channel:'chrome',headless:true,args:['--no-sandbox']});
+          try{
+            for(const stale of [false,true]){
+              const p=await b.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
+              const errors=[],unexpected=[],github=[],subscriptions=[];
+              p.on('pageerror',e=>errors.push(e.message));
+              const wall=seedAsOf+(stale?3600000:1000);
+              await p.addInitScript(t=>{window.__clock=t;Date.now=()=>window.__clock},wall);
+              await p.routeWebSocket('wss://fapi.bitunix.com/public/',socket=>{
+                socket.onMessage(msg=>{
+                  const x=JSON.parse(msg);if(x.op!=='subscribe')return;
+                  subscriptions.push(x.args);
+                  const s=x.args[0].symbol;
+                  socket.send(JSON.stringify({symbol:s,ch:'market_kline_1min',ts:wall,data:{o:'57.2',h:'57.4',l:'57.1',c:'57.3',b:'500'}}));
+                });
+              });
+              await p.route('**/*',async r=>{
+                const u=new URL(r.request().url());
+                if(u.origin===host){
+                  const req=new Request(u.href),res=livePreviewResponse(req)||previewResponse(req);
+                  if(res)return r.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:await res.text()});
+                  return r.fulfill({status:404,body:'not found'});
+                }
+                if(u.origin==='https://raw.githubusercontent.com'&&/\/market-history\/(BTCUSDT|SOLUSDT)\.json$/.test(u.pathname)){
+                  github.push(u.pathname);
+                  const s=u.pathname.split('/').at(-1);
+                  const d=JSON.parse(fs.readFileSync('preview-data/market-rolling/'+s,'utf8'));
+                  d.schema='ti-history-cache-1';
+                  for(const f of Object.values(d.frames))f.data=f.data.slice(-200);
+                  return r.fulfill({status:200,contentType:'application/json',body:JSON.stringify(d)});
+                }
+                unexpected.push(u.href);return r.abort();
+              });
+              await p.goto(url,{waitUntil:'domcontentloaded'});
+              await p.waitForFunction("data.symbol==='SOLUSDT' && data.frames['1w']?.bars.length===200 && $('liveContent').style.display!=='none'");
+              await p.waitForFunction("$('liveQuote').textContent.includes('57.30')");
+              assert.equal(await p.evaluate("data.frames['1m'].bars.length"),821);
+              assert.equal(await p.evaluate("data.frames['5m'].bars.length"),604);
+              assert.equal(await p.evaluate("Object.keys(data.frames).length"),9);
+              assert.match(await p.locator('#liveStatus').innerText(),/LIVE-TEST/);
+              if(stale){
+                assert.match(await p.locator('#liveStatus').innerText(),/Kerzen fehlen\/veraltet/);
+                assert.match(await p.locator('#price').innerText(),/historisch/);
+                assert.equal(await p.evaluate("data.liveQuote"),null);
+                assert.equal(await p.locator('#staleBanner').isVisible(),true);
+                assert.equal(await p.locator('#candleClock').isVisible(),false);
+              }else{
+                assert.match(await p.locator('#liveStatus').innerText(),/LIVE-KURS · Kerzencache/);
+                assert.equal(await p.locator('#staleBanner').isVisible(),false);
+                assert.equal(await p.locator('#candleClock').isVisible(),true);
+              }
+              await p.locator('#tabs button[data-tf="1w"]').click();
+              assert.equal(await p.evaluate('tf'),'1w');
+              await p.locator('#refreshLive').click();await p.waitForTimeout(300);
+              assert.equal(github.length,1,'cache request should be reused');
+              assert.equal(unexpected.length,0,JSON.stringify(unexpected));
+              assert.equal(errors.length,0,JSON.stringify(errors));
+              console.log('LIVE_CANDIDATE_OK '+JSON.stringify({stale,githubRequests:github.length,subscriptions:subscriptions.length,frames:9,websocketMock:true,exchangeRestRequests:0}));
+              await p.close();
+            }
+          }finally{await b.close()}
+          JS
