@@ -36,7 +36,7 @@ jobs:
           }
           console.log('SCOPE_OK preview hostname, read-only routes, exact HTML digest and real raw snapshots');
           JS
-      - name: Test real hosted page in mobile Chromium
+      - name: Recheck deployed historical chart in mobile Chromium
         run: |
           npm install --prefix /tmp/ti-qa playwright --no-audit --no-fund
           node <<'JS'
