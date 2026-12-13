@@ -225,7 +225,7 @@ jobs:
               const err5=[];p5.on('pageerror',e=>err5.push(e.message));
               const fresh=JSON.parse(fs.readFileSync('/tmp/deep-fresh.json','utf8'));
               // Anchor non-micro frame fixture to its own earlier cutoff; a few seconds drift is allowed.
-              await p5.route('**/edge-config.json',r=>r.fulfill({contentType:'application/json',body:JSON.stringify({endpoint:'https://ti-test.workers.dev'})}));
+              await p5.route('**/edge-config.json',r=>r.fulfill({contentType:'application/json',body:JSON.stringify({endpoint:'https://ti-test.workers.dev',historyDepth:true})}));
               let reads=0,depthReads=0;
               await p5.route('https://ti-test.workers.dev/history?*',r=>r.fulfill({contentType:'application/json',body:JSON.stringify({...fresh,asof:fresh.asof+(reads++>0?1000:0)})}));
               await p5.route('https://ti-test.workers.dev/history-depth?*',r=>{depthReads++;return r.fulfill({contentType:'application/json',body:JSON.stringify(long)})});
