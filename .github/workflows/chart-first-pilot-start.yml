@@ -14,6 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v4
       - name: Authenticate one bounded pilot and observe initial actual market collection
         run: |
           node --input-type=module <<'JS'
@@ -27,6 +28,14 @@ jobs:
           const tokenURL=new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);tokenURL.searchParams.set('audience',aud);
           const tr=await fetch(tokenURL,{headers:{Authorization:'Bearer '+process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN},redirect:'error',signal:AbortSignal.timeout(8000)});
           assert.equal(tr.status,200);const token=(await tr.json()).value;assert(typeof token==='string'&&token.length>100);
+          const {verifyIdentity}=await import('./edge/collector-pilot.mjs');
+          const claims=JSON.parse(Buffer.from(token.split('.')[1],'base64url'));
+          const header=JSON.parse(Buffer.from(token.split('.')[0],'base64url'));
+          const expected={iss:'https://token.actions.githubusercontent.com',aud,repository:'justindamm2002-cyber/trading-intelligence',repository_id:'1494881260',repository_owner_id:'368514105',ref:'refs/heads/chart-first-worker-integration',workflow_ref:'justindamm2002-cyber/trading-intelligence/.github/workflows/chart-first-pilot-start.yml@refs/heads/chart-first-worker-integration',event_name:'push',runner_environment:'github-hosted'};
+          console.log('IDENTITY_CLAIMS '+JSON.stringify(Object.fromEntries(Object.entries(expected).map(([k,v])=>[k,{matches:String(claims[k])===v,actual:claims[k]??null}]))));
+          console.log('IDENTITY_TIMING '+JSON.stringify({alg:header.alg,kidPresent:!!header.kid,iat:claims.iat,nbf:claims.nbf,exp:claims.exp,now:Math.floor(Date.now()/1000),lifetime:claims.exp-claims.iat}));
+          const local=await verifyIdentity(token,async(u,opt)=>{const r=await fetch(u,opt);console.log('IDENTITY_JWKS '+r.status);return r});
+          console.log('IDENTITY_LOCAL '+local);assert(local,'signed identity rejected in local verification; no start sent');
           const start=await fetch(aud,{method:'POST',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});
           const result=await start.json();console.log('PILOT_START '+JSON.stringify({status:start.status,result}));
           assert.equal(start.status,200);assert.equal(result.pilotId,pilot);assert(result.started||result.alreadyUsed);
