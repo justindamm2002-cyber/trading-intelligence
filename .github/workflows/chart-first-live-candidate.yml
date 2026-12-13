@@ -39,14 +39,14 @@ jobs:
               const p=await b.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
               const errors=[],unexpected=[],github=[],subscriptions=[];
               p.on('pageerror',e=>errors.push(e.message));
-              const wall=seedAsOf+(stale?3600000:1000);
+              const wall=seedAsOf+(stale?3600000:1000),monday=Date.UTC(2026,11,14,0,1);let rollover=false;
               await p.addInitScript(t=>{window.__clock=t;Date.now=()=>window.__clock},wall);
               await p.routeWebSocket('wss://fapi.bitunix.com/public/',socket=>{
                 socket.onMessage(msg=>{
                   const x=JSON.parse(msg);if(x.op!=='subscribe')return;
                   subscriptions.push(x.args);
                   const s=x.args[0].symbol;
-                  socket.send(JSON.stringify({symbol:s,ch:'market_kline_1min',ts:wall,data:{o:'57.2',h:'57.4',l:'57.1',c:'57.3',b:'500'}}));
+                  socket.send(JSON.stringify({symbol:s,ch:'market_kline_1min',ts:rollover?monday:wall,data:{o:'57.2',h:'57.4',l:'57.1',c:'57.3',b:'500'}}));
                 });
               });
               await p.route('**/*',async r=>{
@@ -60,6 +60,7 @@ jobs:
                   github.push(u.pathname);
                   const s=u.pathname.split('/').at(-1);
                   const d=JSON.parse(fs.readFileSync('preview-data/market-rolling/'+s,'utf8'));
+                  if(rollover){const steps={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000};d.asof=monday-1000;for(const [t,f] of Object.entries(d.frames)){const step=steps[t],shift=Math.floor(d.asof/step)*step-(+f.data.at(-1).time+step);for(const row of f.data)row.time=String(+row.time+shift);}}
                   if(u.pathname.includes('/market-rolling/')&&scenario==='fallback')return r.fulfill({status:404,body:'missing'});
                   if(u.pathname.includes('/market-history/')){d.schema='ti-history-cache-1';for(const f of Object.values(d.frames))f.data=f.data.slice(-200);}
                   return r.fulfill({status:200,contentType:'application/json',body:JSON.stringify(d)});
@@ -94,12 +95,14 @@ jobs:
               if(scenario==='fallback')assert.match(await p.evaluate('data.source'),/GitHub-Standardcache/);
               // A future Monday UTC, even with a recently marked cache, must not give an old weekly frame a live status.
               if(scenario==='fresh'){
-                await p.evaluate('window.__clock=Date.UTC(2026,11,14,0,1);lastRest=Date.now()-1000;lastAttempt=Date.now()');
+                rollover=true;await p.evaluate(t=>{window.__clock=t},monday);
+                await p.locator('#refreshLive').click();
                 await p.waitForFunction("$('staleBanner').textContent.includes('Historischer 1w-Stand')");
                 assert.equal(await p.locator('#staleBanner').isVisible(),true);
                 assert.match(await p.locator('#staleBanner').innerText(),/Historischer 1w-Stand/);
                 assert.equal(await p.locator('#candleClock').isVisible(),false);
                 assert.equal(await p.evaluate('data.liveQuote'),null);
+                assert(github.length>=2,'new rolling cache fetched at simulated week boundary');
               }
               assert.equal(unexpected.length,0,JSON.stringify(unexpected));
               assert.equal(errors.length,0,JSON.stringify(errors));
