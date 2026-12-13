@@ -1,6 +1,7 @@
 name: Bitunix public history cache
 on:
   push:
+    branches: [main]
     paths:
       - '.github/workflows/bitunix-history-cache.yml'
   workflow_dispatch:
@@ -82,10 +83,10 @@ jobs:
             for(const [t,rows] of Object.entries(a)){
               const frame=TI.frame(rows,TI.native[t]??(t==='3m'?180000:600000));
               calculated[t]=frame;
-              assert.equal(frame.bars.length,40);
+              assert.equal(frame.bars.length,Math.min(200,rows.length));
               assert(Number.isFinite(frame.rsi)&&Number.isFinite(frame.profile.poc)&&frame.atr>0);
               assert(frame.profile.vwapCount>=0&&frame.profile.vwapCount<=60);
-              for(const z of frame.gaps){assert(z.remaining>0&&z.remaining<=1&&z.lo>=z.originalLo&&z.hi<=z.originalHi);const i=rows.length-40+z.i;assert(i>=2);const after=rows.slice(i+1);if(z.side==='bull'){assert.equal(z.lo,rows[i-2].h);assert.equal(z.hi,Math.min(rows[i].l,...after.map(b=>b.l)));}else{assert.equal(z.hi,rows[i-2].l);assert.equal(z.lo,Math.max(rows[i].h,...after.map(b=>b.h)));}}
+              for(const z of frame.gaps){assert(z.remaining>0&&z.remaining<=1&&z.lo>=z.originalLo&&z.hi<=z.originalHi);const i=Math.max(0,rows.length-200)+z.i;assert(i>=2);const after=rows.slice(i+1);if(z.side==='bull'){assert.equal(z.lo,rows[i-2].h);assert.equal(z.hi,Math.min(rows[i].l,...after.map(b=>b.l)));}else{assert.equal(z.hi,rows[i-2].l);assert.equal(z.lo,Math.max(rows[i].h,...after.map(b=>b.h)));}}
               for(const z of frame.majorLevels){const i=rows.findIndex(b=>b.t===z.t);assert(i>=2&&i<rows.length-2);assert(rows.slice(i+1).every(b=>z.kind==='resistance'?b.c<=z.p:b.c>=z.p));}
               console.log('CHART_OK',symbol,t,rows.length,'close',frame.bars.at(-1).c,'VWAP',frame.profile.vwapCount,'FVG',frame.gaps.length);
             }

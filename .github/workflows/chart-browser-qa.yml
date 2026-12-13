@@ -16,6 +16,7 @@ jobs:
         run: |
           git fetch --depth=1 origin market-data
           git show FETCH_HEAD:market-history/SOLUSDT.json > /tmp/sol-history.json
+          git show FETCH_HEAD:market-history/BTCUSDT.json > /tmp/btc-history.json
           npm install --prefix /tmp/ti-qa playwright --no-audit --no-fund
       - name: Mobile browser regression with real history and simulated stream
         run: |
@@ -23,6 +24,14 @@ jobs:
           const fs=require('fs'),http=require('http'),assert=require('assert');
           const {chromium}=require('/tmp/ti-qa/node_modules/playwright');
           const html=fs.readFileSync('index.html','utf8'),pack=JSON.parse(fs.readFileSync('/tmp/sol-history.json','utf8'));
+          const code=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(x=>x[1]).find(x=>x.includes('const TI ='));
+          const mod={exports:{}};new Function('module',code.slice(code.indexOf('const TI ='),code.indexOf('/* Runs inside')))(mod);const TI=mod.exports;
+          for(const p of [pack,JSON.parse(fs.readFileSync('/tmp/btc-history.json','utf8'))]){
+            const rows=Object.fromEntries(Object.entries(TI.native).map(([t,step])=>[t,TI.decode(p.frames[t],step,p.asof)]));
+            rows['3m']=TI.aggregate(rows['1m'],3,60000);rows['10m']=TI.aggregate(rows['5m'],2,300000);
+            for(const [t,a] of Object.entries(rows)){const f=TI.frame(a,TI.native[t]??(t==='3m'?180000:600000));assert.equal(f.bars.length,Math.min(200,a.length));assert.equal(f.bars.at(-1).rsi,f.rsi);assert.equal(f.bars.at(-1).hist,f.hist.at(-1));assert(f.piv.every(z=>z.i>=0&&z.i<f.bars.length-2));}
+            console.log('FULL_HISTORY_OK',p.symbol);
+          }
           (async()=>{
             const server=http.createServer((req,res)=>{if(req.url.startsWith('/annotations-')){res.setHeader('content-type','application/json');return res.end('{}')}res.setHeader('content-type','text/html');res.end(html)});
             await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -47,6 +56,28 @@ jobs:
                 assert(await page.evaluate(()=>context(data.frames[tf]).gaps.length)<=3);
                 await page.locator('#focus').click();
               }
+              await page.locator('#tabs button[data-tf="1m"]').click();
+              assert.equal(await page.evaluate(()=>data.frames['1m'].bars.length),200);
+              for(let i=0;i<4;i++)await page.locator('#zoomOut').click();
+              assert.equal(await page.evaluate(()=>count),200);
+              assert.equal(await page.locator('#chart .candle').count(),200);
+              await page.locator('#zoomIn').click();assert(await page.evaluate(()=>count<200));
+              await page.locator('#left').click();assert(await page.evaluate(()=>offset>0));
+              await page.locator('#reset').click();assert.equal(await page.evaluate(()=>offset),0);
+              assert.equal(await page.evaluate(()=>count),40);
+              const scaleBefore=await page.locator('#chart').innerHTML();
+              await page.locator('#priceScale').evaluate(e=>{e.value='3';e.dispatchEvent(new Event('input',{bubbles:true}))});
+              assert.equal(await page.evaluate(()=>priceScale),3);
+              assert.notEqual(await page.locator('#chart').innerHTML(),scaleBefore);
+              await page.locator('#reset').click();
+              assert.equal(await page.evaluate(()=>priceScale),1);
+              assert.equal(await page.locator('#levels').isVisible(),false);
+              await page.getByText('Wichtige Kursbereiche & Indikatorwerte',{exact:true}).click();
+              assert.equal(await page.locator('#levels').isVisible(),true);
+              await page.getByText('Wichtige Kursbereiche & Indikatorwerte',{exact:true}).click();
+              assert.equal(await page.locator('#levels').isVisible(),false);
+              assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
+              console.log('ZOOM_COMPACT_OK 200 candles, horizontal zoom, pan/reset, price scale and collapsible details at 390px');
               assert((await page.locator('#htfHint').innerText()).includes('4H')||(await page.locator('#htfHint').innerText()).includes('1D'));
               assert(await page.locator('#fvgRanking').count()===1);
               await page.waitForFunction(()=>typeof TI==='object');
@@ -114,7 +145,29 @@ jobs:
               assert.notEqual(await page2.evaluate(()=>data.frames['1m'].rsi),old.rsi);
               assert((await page2.locator('#indicatorTime').innerText()).includes('vorläufig'));
               assert((await page2.locator('#countdown').innerText()).includes('Nächste Zeitgrenze'));
+              assert(await page2.evaluate(()=>valid(data)));
               assert.deepEqual(errors2,[]);
+              await page2.getByText('RSI & MACD Verlauf',{exact:true}).click();
+              assert(await page2.locator('#momentumChart path').count()>=3);
+              await page2.locator('#gestures').click();
+              const priorCount=await page2.evaluate(()=>count);
+              await page2.evaluate(()=>{const e=$('chart');const emit=(type,id,x)=>e.dispatchEvent(new PointerEvent(type,{pointerId:id,pointerType:'touch',clientX:x,clientY:100,bubbles:true}));emit('pointerdown',1,80);emit('pointerdown',2,260);emit('pointermove',1,80);emit('pointermove',2,170);emit('pointerup',1,80);emit('pointerup',2,170)});
+              assert(await page2.evaluate(()=>count)>priorCount);
+              assert.deepEqual(errors2,[]);
+              // Configured endpoint and fallback tested with real REST payloads, simulated transport.
+              const p3=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+              const err3=[];p3.on('pageerror',e=>err3.push(e.message));let failEdge=false;
+              await p3.route('**/edge-config.json',r=>r.fulfill({contentType:'application/json',body:JSON.stringify({endpoint:'https://ti-test.workers.dev'})}));
+              await p3.route('https://ti-test.workers.dev/**',r=>r.fulfill({contentType:'application/json',body:JSON.stringify(failEdge?{...pack,symbol:'BTCUSDT'}:pack)}));
+              await p3.route('https://raw.githubusercontent.com/**',r=>r.fulfill({contentType:'application/json',body:JSON.stringify(pack)}));
+              await p3.routeWebSocket('wss://fapi.bitunix.com/public/',()=>{});
+              await p3.clock.install({time:new Date(pack.asof+1000)});
+              await p3.goto('http://127.0.0.1:'+server.address().port+'/');
+              await p3.waitForFunction(()=>data.source.includes('Datenserver'));
+              failEdge=true;await p3.reload();await p3.waitForFunction(()=>data.source.includes('GitHub-Servercache'));
+              assert((await p3.locator('#feedLog').textContent()).includes('GitHub-Ersatz'));
+              assert.deepEqual(err3,[]);
+              console.log('EDGE_FALLBACK_OK valid endpoint and wrong-symbol fallback; MOMENTUM_GESTURE_OK');
               console.log('DYNAMIC_OK contiguous update, gap freeze, current/early/invalid rejection, reconciliation, dashboard timestamps, expanded chart, gesture toggle');
               console.log('BROWSER_OK eight tabs, focus/details, HTF, ranking, live minute rollover and reload retention; 390px mobile; simulated WebSocket, real REST history');
             }finally{if(browser)await browser.close();server.close()}
