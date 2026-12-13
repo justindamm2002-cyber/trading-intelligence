@@ -1,0 +1,89 @@
+name: Bitunix research history capture (one-off)
+on:
+  push:
+    branches:
+      - v039-bitunix-deep-capture
+    paths:
+      - '.github/workflows/research-deep-capture.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Fetch closed LAST_PRICE minutes with bounded serial pagination
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, time, urllib.request, urllib.parse, urllib.error, hashlib
+          from pathlib import Path
+          from decimal import Decimal
+          endpoint='https://fapi.bitunix.com/api/v1/futures/market/kline'
+          step=60000
+          cut=int(time.time()*1000)//900000*900000
+          target=14400+(cut%86400000)//step
+          root=Path('research-capture');root.mkdir()
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*a,**kw): return None
+          opener=urllib.request.build_opener(NoRedirect())
+          def num(x):
+              if isinstance(x,bool) or x is None: raise ValueError('invalid numeric')
+              d=Decimal(str(x))
+              if not d.is_finite(): raise ValueError('nonfinite')
+              return d
+          def rows_of(p,cursor):
+              if p.get('code')!=0 or not isinstance(p.get('data'),list): raise ValueError('upstream code '+str(p.get('code')))
+              rows={}
+              for r in p['data']:
+                  t=num(r['time']);o,h,l,c,v=[num(r[k]) for k in ('open','high','low','close','baseVol')]
+                  if t!=int(t) or t%step or t<0 or t>cursor or min(o,h,l,c)<=0 or h<l or v<0: raise ValueError('invalid row')
+                  if r.get('quoteVol') not in (None,'') and num(r['quoteVol'])<0: raise ValueError('invalid quote volume')
+                  if t==cursor: continue
+                  t=int(t)
+                  if t in rows and rows[t]!=r: raise ValueError('conflicting duplicate')
+                  rows[t]=r
+              ts=sorted(rows)
+              if not ts or ts[-1]+step!=cursor or any(b-a!=step for a,b in zip(ts,ts[1:])): raise ValueError('page not contiguous or missing final minute')
+              return [rows[t] for t in ts]
+          complete=True
+          for symbol in ('BTCUSDT','SOLUSDT'):
+              out=root/symbol;out.mkdir();cursor=cut;allrows=[];entries=[];failure=None
+              for n in range(90):
+                  if len(allrows)>=target: break
+                  try:
+                      for attempt in range(2):
+                          time.sleep(1.3 if attempt==0 else 8)
+                          url=endpoint+'?'+urllib.parse.urlencode(dict(symbol=symbol,interval='1m',limit=200,type='LAST_PRICE',endTime=cursor))
+                          try:
+                              with opener.open(urllib.request.Request(url,headers={'Accept':'application/json','User-Agent':'TradingIntelligence-research/0.39'}),timeout=10) as r: body=r.read(2000001)
+                          except urllib.error.HTTPError as e:
+                              if e.code==429 and attempt==0: continue
+                              raise
+                          if len(body)>2000000: raise ValueError('oversize')
+                          p=json.loads(body);name=f'{n:03d}-{attempt}.json';(out/name).write_bytes(body)
+                          entry=dict(file=name,sha256=hashlib.sha256(body).hexdigest(),requested_end_ms=cursor,url=url,received_at_ms=int(time.time()*1000),accepted=False);entries.append(entry)
+                          if p.get('code') in (10005,10006) and attempt==0: continue
+                          rows=rows_of(p,cursor);entry.update(accepted=True,rows=len(rows));break
+                      else: raise ValueError('rate limit exhausted')
+                      allrows=rows+allrows;cursor=int(rows[0]['time'])
+                  except Exception as e:
+                      failure=type(e).__name__+': '+str(e);break
+              allrows=allrows[-target:]
+              bad=sum(num(r['high'])<max(num(r['open']),num(r['close'])) or num(r['low'])>min(num(r['open']),num(r['close'])) for r in allrows)
+              status=dict(expected=target,available=len(allrows),complete=len(allrows)==target,first_open_ms=int(allrows[0]['time']) if allrows else None,last_close_ms=int(allrows[-1]['time'])+step if allrows else None,bounds_anomalies=bad)
+              manifest=dict(schema='ti-bitunix-deep-capture-1',symbol=symbol,venue='bitunix-futures-last',endpoint=endpoint,cut_ms=cut,entries=entries,status=status,failure=failure,capture_mode='direct_public_http',target=target)
+              (out/'manifest.json').write_text(json.dumps(manifest,sort_keys=True,separators=(',',':'),allow_nan=False))
+              print(symbol,json.dumps(status),failure,flush=True)
+              complete=complete and status['complete']
+          if not complete: raise SystemExit(2)
+          PY
+      - name: Preserve raw pages even on incomplete capture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bitunix-deep-raw-capture
+          path: research-capture/
+          if-no-files-found: error
+          retention-days: 7
