@@ -34,12 +34,12 @@ jobs:
           console.log('SCOPE_OK live candidate restricted to preview host and read-only route');
           const b=await chromium.launch({channel:'chrome',headless:true,args:['--no-sandbox']});
           try{
-            for(const scenario of ['fresh','stale','fallback','monday-start','bridge','switch','repair','repair-race','repair-correction','repair-outage']){
-              const repairScenario=scenario.startsWith('repair'),stale=scenario==='stale'||repairScenario;
+            for(const scenario of ['fresh','stale','fallback','monday-start','bridge','switch','repair','repair-race','repair-correction','repair-outage','reuse','reuse-invalid']){
+              const repairScenario=scenario.startsWith('repair'),reuseScenario=scenario.startsWith('reuse'),stale=scenario==='stale'||repairScenario||reuseScenario;
               const p=await b.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
               const errors=[],unexpected=[],github=[],subscriptions=[];
               p.on('pageerror',e=>errors.push(e.message));
-              const monday=Date.UTC(2026,11,14,0,1,1),wall=scenario==='monday-start'?monday:seedAsOf+(scenario==='repair-correction'?3420000:stale?3600000:1000);let rollover=scenario==='monday-start',activeSocket=null,repairAt=0;const repairRequests=[];let releaseRepair=null,repairDelivered=false;
+              const monday=Date.UTC(2026,11,14,0,1,1),wall=scenario==='monday-start'?monday:seedAsOf+(scenario==='repair-correction'?3420000:stale?3600000:1000);let rollover=scenario==='monday-start',activeSocket=null,repairAt=0;const repairRequests=[],depthRequests=[];let releaseRepair=null,repairDelivered=false;
               await p.addInitScript(t=>{window.__clock=t;Date.now=()=>window.__clock},wall);
               await p.routeWebSocket('wss://fapi.bitunix.com/public/',socket=>{
                 activeSocket=socket;const awaitableClock=()=>repairAt?repairAt+1000:rollover?monday:wall;socket.onMessage(msg=>{
@@ -65,6 +65,9 @@ jobs:
                   if(res)return r.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:await res.text()});
                   return r.fulfill({status:404,body:'not found'});
                 }
+                if(u.origin==='https://raw.githubusercontent.com'&&/\/market-depth\/(BTCUSDT|SOLUSDT)\.json$/.test(u.pathname)&&reuseScenario){
+                  depthRequests.push(u.pathname);const s=u.pathname.split('/').at(-1),d=JSON.parse(fs.readFileSync('preview-data/market-rolling/'+s,'utf8'));d.schema='ti-history-cache-1';d.depth=true;d.asof=wall-1000;d.frames=Object.fromEntries(['1m','5m'].map(t=>{const step=t==='1m'?60000:300000,f=d.frames[t],shift=Math.floor(d.asof/step)*step-(+f.data.at(-1).time+step);return [t,{...f,data:f.data.slice(t==='1m'?-800:-600).map(x=>({...x,time:String(+x.time+shift)}))}]}));if(scenario==='reuse-invalid')d.frames['1m'].data.splice(10,1);return r.fulfill({status:200,contentType:'application/json',body:JSON.stringify(d)});
+                }
                 if(u.origin==='https://raw.githubusercontent.com'&&/\/market-(rolling|history)\/(BTCUSDT|SOLUSDT)\.json$/.test(u.pathname)){
                   github.push(u.pathname);
                   const s=u.pathname.split('/').at(-1);
@@ -78,13 +81,32 @@ jobs:
                 }
                 unexpected.push(u.href);return r.abort();
               });
-              await p.goto(url+(repairScenario?'?repair=1':''),{waitUntil:'domcontentloaded'});
+              await p.goto(url+(repairScenario?'?repair=1':reuseScenario?'?reuse=1':''),{waitUntil:'domcontentloaded'});
               await p.waitForFunction("data.symbol==='SOLUSDT' && data.frames['1w']?.bars.length===200 && $('liveContent').style.display!=='none'");
               await p.waitForFunction("$('liveQuote').textContent.includes('57.30')");
               assert((await p.evaluate("data.frames['1m'].bars.length"))>=821);
               assert((await p.evaluate("data.frames['5m'].bars.length"))>=604);
               assert.equal(await p.evaluate("Object.keys(data.frames).length"),9);
               assert.match(await p.locator('#liveStatus').innerText(),/LIVE-TEST/);
+              if(reuseScenario){
+                assert.equal(depthRequests.length,1);assert.equal(github.length,2);
+                if(scenario==='reuse'){
+                  assert.match(await p.locator('#feedShort').innerText(),/GitHub-Tiefencache/);
+                  assert.equal(await p.locator('#staleBanner').isVisible(),false);
+                  assert.equal(await p.locator('#rawExport').isEnabled(),false);
+                  assert.equal(await p.evaluate("data.frames['1m'].end+1"),Math.floor(wall/60000)*60000);
+                  assert.equal(await p.evaluate("data.frames['5m'].end+1"),Math.floor(wall/300000)*300000);
+                  assert.equal(await p.evaluate("data.frames['1h'].end+1"),Math.floor(seedAsOf/3600000)*3600000);
+                  await p.locator('#tabs button[data-tf="1h"]').click();await p.waitForFunction("!$('staleBanner').hidden");
+                  await p.locator('#tabs button[data-tf="3m"]').click();await p.waitForFunction("$('staleBanner').hidden");
+                  assert.match(await p.locator('#feedShort').innerText(),/GitHub-Tiefencache/);
+                  console.log('DEPTH_REUSE_OK independent provenance, derived frames, no exchange request');
+                }else{
+                  assert.equal(await p.locator('#staleBanner').isVisible(),true);assert.equal(await p.evaluate("data.frames['1m'].end+1"),Math.floor(seedAsOf/60000)*60000);
+                  console.log('DEPTH_REUSE_INVALID_OK rejected gap, retained old data');
+                }
+                assert.equal(repairRequests.length,0);assert.equal(unexpected.length,0);assert.equal(errors.length,0,JSON.stringify(errors));await p.close();continue;
+              }
               if(scenario==='repair-race'){
                 await p.waitForTimeout(1200);assert.equal(repairRequests.length,1);assert(releaseRepair);
                 await p.locator('#market').selectOption('BTCUSDT');
