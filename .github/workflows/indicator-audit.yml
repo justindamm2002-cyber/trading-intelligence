@@ -1,7 +1,7 @@
 name: LiveBridge independent indicator and production depth audit
 on:
   push:
-    branches: [livebridge-07-indicator-audit]
+    branches: [livebridge-07-structure-quality]
     paths: ['.github/workflows/indicator-audit.yml','qa/**']
   workflow_dispatch:
 permissions:
