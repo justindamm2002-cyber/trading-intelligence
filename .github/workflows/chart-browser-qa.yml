@@ -152,7 +152,7 @@ jobs:
               assert.equal(await page2.evaluate(()=>data.frames['1m'].end),old.end+60000);
               assert.notEqual(await page2.evaluate(()=>data.frames['1m'].rsi),old.rsi);
               assert((await page2.locator('#indicatorTime').innerText()).includes('vorläufig'));
-              assert((await page2.locator('#countdown').innerText()).includes('Nächste Zeitgrenze'));
+              assert((await page2.locator('#countdown').innerText()).includes('Börsenbestätigung separat'));assert(await page2.locator('#candleClock').isVisible());
               assert(await page2.evaluate(()=>valid(data)));
               assert.deepEqual(errors2,[]);
               await page2.getByText('RSI & MACD Verlauf',{exact:true}).click();
@@ -258,6 +258,22 @@ jobs:
               await p5.locator('#reset').click();assert.equal(await p5.evaluate(()=>offset),0);
               assert.deepEqual(err5,[]);
               console.log('ZONE_UI_OK zone inspection, persistent candle inspection, historical view excludes current overlays');
+              const timers=await p5.evaluate(()=>[TI.candleClock(60000,59000),TI.candleClock(60000,60000),TI.candleClock(180000,120001),TI.candleClock(14400000,0),TI.candleClock(86400000,0),TI.candleClock(0,0)]);
+              assert.deepEqual(timers,[{closeAt:60000,seconds:1,label:'00:01'},{closeAt:120000,seconds:60,label:'01:00'},{closeAt:180000,seconds:60,label:'01:00'},{closeAt:14400000,seconds:14400,label:'04:00:00'},{closeAt:86400000,seconds:86400,label:'24:00:00'},null]);
+              for(const t of ['1m','3m','5m','10m','15m','1h','4h','1d']){
+                await p5.locator('#tabs button[data-tf="'+t+'"]').click();
+                await p5.clock.runFor(250);
+                assert(await p5.locator('#candleClock').isVisible());
+                const expected=await p5.evaluate(t=>TI.candleClock(TI.native[t]??(t==='3m'?180000:600000),Date.now()).label,t);
+                const actual=await p5.locator('#candleClockValue').innerText();const secs=v=>v.split(':').reduce((a,b)=>a*60+Number(b),0);assert(Math.abs(secs(actual)-secs(expected))<=1,JSON.stringify({t,actual,expected}));
+              }
+              await p5.locator('#tabs button[data-tf="1m"]').click();
+              const beforeClock=await p5.locator('#candleClockValue').innerText();
+              await p5.clock.runFor(2000);assert.notEqual(await p5.locator('#candleClockValue').innerText(),beforeClock);
+              await p5.locator('#left').click();await p5.clock.runFor(250);assert(!(await p5.locator('#candleClock').isVisible()));
+              await p5.locator('#reset').click();await p5.clock.runFor(250);assert(await p5.locator('#candleClock').isVisible());
+              assert.deepEqual(err5,[]);
+              console.log('CANDLE_CLOCK_OK all eight timeframes, second updates, interval rollover, hidden in historical view');
               assert(await p5.evaluate(()=>typeof TI.structureEvidence==='function'&&Array.isArray(TI.structureEvidence(data.frames['1m']).breaks)));
               console.log('DYNAMIC_OK contiguous update, gap freeze, current/early/invalid rejection, reconciliation, dashboard timestamps, expanded chart, gesture toggle');
               console.log('BROWSER_OK eight tabs, focus/details, HTF, ranking, live minute rollover and reload retention; 390px mobile; simulated WebSocket, real REST history');
