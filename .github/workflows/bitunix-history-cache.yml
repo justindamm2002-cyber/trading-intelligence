@@ -1,0 +1,55 @@
+name: Bitunix public history cache
+on:
+  push:
+    paths:
+      - '.github/workflows/bitunix-history-cache.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '2,7,12,17,22,27,32,37,42,47,52,57 * * * *'
+permissions:
+  contents: write
+concurrency:
+  group: bitunix-public-history-cache
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: market-data
+      - name: Fetch and validate Bitunix public candles
+        shell: bash
+        run: |
+          python - <<'PY'
+          import urllib.request, urllib.parse, json, time, math, pathlib
+          base='https://fapi.bitunix.com/api/v1/futures/market/kline'
+          frames={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000}
+          now=int(time.time()*1000)
+          out=pathlib.Path('market-history'); out.mkdir(exist_ok=True)
+          for symbol in ('SOLUSDT','BTCUSDT'):
+              pack={'schema':'ti-history-cache-1','venue':'bitunix-futures-last','symbol':symbol,'asof':now,'frames':{}}
+              for tf,step in frames.items():
+                  end=now//step*step
+                  q=urllib.parse.urlencode(dict(symbol=symbol,interval=tf,limit=200,type='LAST_PRICE',endTime=end))
+                  req=urllib.request.Request(base+'?'+q,headers={'User-Agent':'Trading-Intelligence-Public-History'})
+                  with urllib.request.urlopen(req,timeout=10) as r: p=json.load(r)
+                  assert p.get('code')==0 and isinstance(p.get('data'),list)
+                  rows=sorted([x for x in p['data'] if int(x['time'])+step<=now],key=lambda x:int(x['time']))
+                  assert len(rows)>=180 and int(rows[-1]['time'])==end-step
+                  assert all(int(b['time'])-int(a['time'])==step for a,b in zip(rows,rows[1:]))
+                  for x in rows:
+                      o,h,l,c,v=map(float,(x['open'],x['high'],x['low'],x['close'],x['baseVol']))
+                      assert all(map(math.isfinite,(o,h,l,c,v))) and 0<l<=min(o,c)<=max(o,c)<=h and v>=0
+                  pack['frames'][tf]={'code':0,'data':rows}
+                  print(symbol,tf,len(rows),rows[-1]['time'],flush=True)
+              (out/(symbol+'.json')).write_text(json.dumps(pack,separators=(',',':'))+'\n')
+          PY
+      - name: Publish public market cache only
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add market-history/SOLUSDT.json market-history/BTCUSDT.json
+          git diff --cached --quiet || git commit -m "Refresh public Bitunix history"
+          git push origin HEAD:market-data
