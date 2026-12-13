@@ -143,6 +143,18 @@ jobs:
           console.log('DYNAMIC_CORE_OK near-close prefix and gap guard');
 
           JS
+      - name: Build bounded rolling history from collected data (no exchange requests)
+        run: |
+          temp="$(mktemp -d)"
+          if [ -d market-rolling ]; then cp -a market-rolling/. "$temp/"; fi
+          if git show FETCH_HEAD:qa/rolling-cache.py > /tmp/ti-rolling-cache.py && python3 /tmp/ti-rolling-cache.py . "$temp"; then
+            mkdir -p market-rolling
+            cp "$temp/SOLUSDT.json" "$temp/BTCUSDT.json" market-rolling/
+            git add market-rolling/SOLUSDT.json market-rolling/BTCUSDT.json
+          else
+            echo "::warning::Rolling history rejected; publishing existing normal cache only"
+          fi
+          rm -rf "$temp"
       - name: Publish public market cache only
         run: |
           git config user.name "github-actions[bot]"
