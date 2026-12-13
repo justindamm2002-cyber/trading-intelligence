@@ -5,6 +5,22 @@ Stop the whole cycle on upstream error; keep successful frames and original prov
 The distinct candidate schema MUST NOT be published as a legacy history pack.
 """
 import math
+from email.utils import parsedate_to_datetime
+
+class UpstreamLimited(Exception):
+    def __init__(self,message,retry_after_ms=0):
+        super().__init__(message)
+        self.retry_after_ms=retry_after_ms
+
+def retry_after_ms(value,now):
+    if value is None:return 0
+    v=str(value).strip()
+    if v.isascii() and v.isdigit():return int(v)*1000
+    try:
+        d=parsedate_to_datetime(v)
+        if d.tzinfo is None:return 0
+        return max(0,int(d.timestamp()*1000)-now)
+    except (ValueError,TypeError,OverflowError):return 0
 STEPS={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000}
 CAPS={'1m':3002,'5m':2002,'15m':1000,'1h':1000,'4h':1000,'1d':1000}
 # Recheck even if the close boundary is unchanged; slower frames do not need a 5-minute poll.
@@ -61,22 +77,26 @@ def merge(old,new,t):
     while k in m and len(tail)<CAPS[t]:tail.append(m[k]);k-=step
     return list(reversed(tail))
 
-def collect(prior,now,fetch_page):
+def collect(prior,now,fetch_page,control=None):
     """Fixed cycle cutoff; at most 12 requests, short TFs first, no retries.
     An incomplete cycle still returns valid old/new frames with precise timestamps.
-    Caller must enforce upstream cooldown between cycles and atomic publication.
+    Caller must atomically persist report.control with packs between cycles.
     """
     now=integer(now)
     if now<=0 or set(prior)!=set(SYMBOLS):raise ValueError('invalid cycle')
     states={s:read_prior(prior[s],s,now) for s in SYMBOLS}
     results={s:{} for s in SYMBOLS};calls=[];failure=None
+    control={} if control is None else control
+    streak=integer(control.get('failureStreak',0));retry_at=integer(control.get('retryAt',0))
+    if not 0<=streak<=5 or retry_at<0:raise ValueError('invalid persisted cooldown')
+    blocked=now<retry_at
     for t,step in STEPS.items():
         cut=now//step*step
         for s in SYMBOLS:
             stamp,old=states[s][t];end=integer(old[-1]['time'])+step
             if end==cut and now-stamp<RECHECK[t]:
                 results[s][t]='reused';continue
-            if failure is not None:
+            if blocked or failure is not None:
                 results[s][t]='deferred';continue
             calls.append((s,t,cut))
             try:
@@ -90,6 +110,10 @@ def collect(prior,now,fetch_page):
                 # Any malformed/failed response stops additional exchange traffic this cycle.
                 failure={'symbol':s,'tf':t,'type':type(e).__name__,'message':str(e)[:160]}
                 results[s][t]='failed'
+                streak=min(5,streak+1)
+                retry_at=max(retry_at,now+120000+max(min(600000,60000*2**(streak-1)),integer(getattr(e,'retry_after_ms',0))))
+    # The extra 120s bounds the fixed collection cycle, so even the last request respects the cooldown.
+    if not blocked and failure is None and calls:streak=0;retry_at=0
     packs={}
     for s,frames in states.items():
         stamps={t:v[0] for t,v in frames.items()}
@@ -98,7 +122,7 @@ def collect(prior,now,fetch_page):
           'boundsIssues':{t:sum(num(x['low'])>min(num(x['open']),num(x['close'])) or num(x['high'])<max(num(x['open']),num(x['close'])) for x in v[1]) for t,v in frames.items()},
           'cycleState':results[s]}
         read_prior(packs[s],s,now+120000)
-    return packs,{'calls':calls,'failure':failure,'complete':failure is None}
+    return packs,{'calls':calls,'failure':failure,'blockedByCooldown':blocked,'complete':failure is None and not blocked,'control':{'failureStreak':streak,'retryAt':retry_at}}
 
 def frame_state(p,t,now):
     """Coverage and verification age are independent. Never promote stale rows with global asof."""

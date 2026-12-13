@@ -11,11 +11,11 @@ def page(s,t,cut,close=None):
     for r in rows:r['time']=str(int(r['time'])+shift)
     if close is not None:rows[-1].update(open=str(close),close=str(close),high=str(close+1),low=str(close-1))
     return {'code':0,'data':rows}
-def run(prior,now,fail_at=None,mode=None):
+def run(prior,now,fail_at=None,mode=None,control=None):
     calls=[]
     def fetch(s,t,cut):
         calls.append((s,t,cut))
-        if fail_at==len(calls):raise RuntimeError('429 stop')
+        if fail_at==len(calls):raise c.UpstreamLimited('429 stop',retry_after_ms=1200000 if mode=='longhint' else 0)
         p=page(s,t,cut,close=77 if mode=='correct' else None)
         if mode=='gap':p['data'].pop(10)
         if mode=='old':p=page(s,t,cut-c.STEPS[t])
@@ -23,7 +23,7 @@ def run(prior,now,fail_at=None,mode=None):
         if mode=='duplicate':p['data'][1]=copy.deepcopy(p['data'][0])
         if mode=='wrongtype':p['data'][-1]['type']='MARK_PRICE'
         return now,p
-    out,report=c.collect(prior,now,fetch)
+    out,report=c.collect(prior,now,fetch,control)
     assert calls==report['calls']
     return out,report
 
@@ -103,5 +103,29 @@ class Tests(unittest.TestCase):
         now=SEED+86400000;out,_=run(BASE,now,fail_at=2)
         self.assertEqual(out['BTCUSDT']['asof'],now)
         self.assertFalse(c.frame_state(out['BTCUSDT'],'5m',now)['freshVerified'])
+
+    def test_persisted_cooldown(self):
+        now=SEED+86400000;p,r=run(BASE,now,fail_at=2)
+        ctrl=r['control'];self.assertEqual(ctrl['failureStreak'],1);self.assertEqual(ctrl['retryAt'],now+180000)
+        p2,r2=run(p,now+179999,control=ctrl);self.assertTrue(r2['blockedByCooldown']);self.assertEqual(len(r2['calls']),0);self.assertEqual(r2['control'],ctrl)
+        p3,r3=run(p2,now+180000,fail_at=1,control=ctrl);self.assertEqual(r3['control']['failureStreak'],2);self.assertEqual(r3['control']['retryAt'],now+420000)
+        p4,r4=run(p3,now+420000,control=r3['control']);self.assertTrue(r4['complete']);self.assertEqual(r4['control'],{'failureStreak':0,'retryAt':0})
+    def test_retry_after_longer_than_local(self):
+        now=SEED+86400000;p,r=run(BASE,now,fail_at=1,mode='longhint')
+        self.assertEqual(r['control']['retryAt'],now+1320000)
+        _,r2=run(p,now+600000,control=r['control']);self.assertTrue(r2['blockedByCooldown']);self.assertEqual(r2['calls'],[])
+    def test_retry_after_parser(self):
+        self.assertEqual(c.retry_after_ms('1200',SEED),1200000)
+        self.assertEqual(c.retry_after_ms('garbage',SEED),0)
+        from datetime import datetime,timezone
+        from email.utils import format_datetime
+        now=SEED//1000*1000
+        self.assertEqual(c.retry_after_ms(format_datetime(datetime.fromtimestamp((now+1800000)/1000,timezone.utc),usegmt=True),now),1800000)
+    def test_no_due_does_not_clear_failure_streak(self):
+        now=SEED+60000;p,_=run(BASE,now)
+        _,r=run(p,now,control={'failureStreak':2,'retryAt':now})
+        self.assertEqual(r['calls'],[]);self.assertEqual(r['control']['failureStreak'],2)
+    def test_bad_control_fails_before_network(self):
+        with self.assertRaises(ValueError):run(BASE,SEED,control={'failureStreak':-1,'retryAt':0})
 
 if __name__=='__main__':unittest.main(verbosity=2)
