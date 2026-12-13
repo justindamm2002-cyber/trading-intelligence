@@ -83,6 +83,28 @@ jobs:
               console.log('CHART_OK',symbol,t,rows.length,'close',frame.bars.at(-1).c);
             }
           }
+          // Reproduce reported 11:36 cache / 11:42 browser join.
+          const step=60000,base=Date.UTC(2026,11,13,10,36),now=base+6*step+12000;
+          const channels={'1m':'1min'},steps={'1m':step};
+          const msg={ch:'market_kline_1min',symbol:'SOLUSDT',ts:now,data:{o:'57.51',h:'57.60',l:'57.49',c:'57.52',b:'500'}};
+          const p=TI.streamCandle(msg,'SOLUSDT',channels,steps,now);
+          assert.equal(p.b.t,base+6*step);
+          const m=new Map([[p.b.t,p.b]]);
+          let tail=TI.streamTail(base-1,step,m,now);
+          assert.equal(tail.length,7);assert.equal(tail.filter(b=>b.gap).length,6);
+          assert.equal(tail.at(-1).c,57.52);assert.equal(tail.at(-1).elapsed,false);
+          // A minute rolls over: preserve the prior candle, append the next.
+          const later=now+step,p2=TI.streamCandle({...msg,ts:later,data:{...msg.data,o:'57.52',c:'57.55'}},'SOLUSDT',channels,steps,later);
+          m.set(p2.b.t,p2.b);tail=TI.streamTail(base-1,step,m,later);
+          assert.equal(tail.length,8);assert.equal(tail.at(-2).elapsed,true);assert.equal(tail.at(-1).elapsed,false);
+          assert.equal(TI.streamTail(base+7*step-1,step,m,later).length,1); // cache reconciliation
+          assert.equal(TI.streamCandle(msg,'BTCUSDT',channels,steps,now),null);
+          assert.equal(TI.streamCandle(msg,'SOLUSDT',channels,steps,now+30000),null);
+          assert.equal(TI.streamCandle({...msg,data:{...msg.data,b:undefined}},'SOLUSDT',channels,steps,now),null);
+          const bad=TI.streamCandle({...msg,data:{...msg.data,l:'57.53'}},'SOLUSDT',channels,steps,now);
+          assert(bad.b.boundsAdjusted);assert.equal(bad.b.reportedLow,57.53);assert.equal(bad.b.l,57.51);
+          assert.equal(TI.streamTail(base-1,step,new Map(),now).length,0);
+          console.log('STREAM_TEST_OK late join, gap, rollover, REST reconciliation, wrong symbol, stale message, missing volume, OHLC bounds, empty stream');
           JS
       - name: Publish public market cache only
         run: |
