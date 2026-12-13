@@ -1,0 +1,5 @@
+# Read-only history service
+
+Deploy the `edge` directory as a Cloudflare Worker named `trading-intelligence-history` (root directory: edge, deploy command: npx wrangler deploy). A Cloudflare account and GitHub authorization are required. No account keys or trading permissions. Use the Free plan if available; check limits before enabling. After deployment, verify GET /history?symbol=SOLUSDT and BTCUSDT returns current official Bitunix LAST_PRICE data, schema ti-history-cache-1, all six native frames. Check CORS from https://justindamm2002-cyber.github.io and compare with exchange REST. Then set the exact verified HTTPS workers.dev origin (no path) in the repository root edge-config.json. Do not store credentials in this public repository. If the endpoint is unreachable, invalid, or older than 60 seconds, the frontend falls back to GitHub. CORS is not authentication; this endpoint is public and rate limits/abuse controls need review before wider distribution.
+
+Worker logic already passed GitHub runner tests with real exchange data. Actual Cloudflare egress and live latency remain unverified. Rollback: set endpoint to null.
