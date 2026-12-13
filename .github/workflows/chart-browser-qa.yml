@@ -1,0 +1,77 @@
+name: LiveBridge browser quality check
+on:
+  push:
+    paths:
+      - '.github/workflows/chart-browser-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare real history fixture
+        run: |
+          git fetch --depth=1 origin market-data
+          git show FETCH_HEAD:market-history/SOLUSDT.json > /tmp/sol-history.json
+          npm install --prefix /tmp/ti-qa playwright --no-audit --no-fund
+      - name: Mobile browser regression with real history and simulated stream
+        run: |
+          node <<'JS'
+          const fs=require('fs'),http=require('http'),assert=require('assert');
+          const {chromium}=require('/tmp/ti-qa/node_modules/playwright');
+          const html=fs.readFileSync('index.html','utf8'),pack=JSON.parse(fs.readFileSync('/tmp/sol-history.json','utf8'));
+          (async()=>{
+            const server=http.createServer((req,res)=>{if(req.url.startsWith('/annotations-')){res.setHeader('content-type','application/json');return res.end('{}')}res.setHeader('content-type','text/html');res.end(html)});
+            await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+            let browser;
+            try{
+              browser=await chromium.launch({channel:'chrome',headless:true,args:['--no-sandbox']});
+              const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
+              const errors=[];page.on('pageerror',e=>errors.push(e.message));
+              let socket;
+              await page.route('https://raw.githubusercontent.com/**',r=>r.fulfill({contentType:'application/json',body:JSON.stringify(pack)}));
+              await page.routeWebSocket('wss://fapi.bitunix.com/public/',ws=>{socket=ws;});
+              await page.clock.install({time:new Date(pack.asof+4*60000)});
+              await page.goto('http://127.0.0.1:'+server.address().port+'/');
+              await page.waitForFunction(()=>document.querySelector('#liveContent').style.display!=='none'&&data.source.includes('GitHub-Servercache'));
+              assert.equal(await page.locator('#tabs button').count(),8);
+              for(const tf of ['1d','4h','1h','15m','10m','5m','3m','1m']){
+                await page.locator('#tabs button[data-tf="'+tf+'"]').click();
+                assert((await page.locator('#instrument').innerText()).includes(tf));
+                assert(await page.locator('#chart .candle').count()>=16);
+                assert(await page.evaluate(()=>context(data.frames[tf]).gaps.length)<=2);
+                await page.locator('#detail').click();
+                assert(await page.evaluate(()=>context(data.frames[tf]).gaps.length)<=3);
+                await page.locator('#focus').click();
+              }
+              assert((await page.locator('#htfHint').innerText()).includes('4H')||(await page.locator('#htfHint').innerText()).includes('1D'));
+              assert(await page.locator('#fvgRanking').count()===1);
+              await page.waitForFunction(()=>typeof TI==='object');
+              assert(socket);
+              let now=await page.evaluate(()=>Date.now());
+              const mk=(ts,c)=>JSON.stringify({ch:'market_kline_1min',symbol:'SOLUSDT',ts,data:{o:'57.50',h:'57.60',l:'57.40',c:String(c),b:'12',q:'690'}});
+              socket.send(mk(now,57.51));
+              await page.clock.runFor(1500);
+              await page.waitForFunction(()=>data.streamBars?.['1m']?.some(b=>b.provisional));
+              const before=await page.evaluate(()=>data.streamBars['1m'].filter(b=>b.provisional).length);
+              assert(before>=1);
+              await page.clock.fastForward(60000);
+              now=await page.evaluate(()=>Date.now());
+              socket.send(mk(now,57.52));
+              await page.clock.runFor(1500);
+              await page.waitForFunction(()=>data.streamBars?.['1m']?.filter(b=>b.provisional).length>=2);
+              assert((await page.locator('#price').innerText()).includes('57.52'));
+              assert(await page.evaluate(()=>data.streamBars['1m'].some(b=>b.elapsed)));
+              await page.reload();
+              await page.waitForFunction(()=>data.source.includes('GitHub-Servercache')&&document.querySelector('#liveContent').style.display!=='none');
+              await page.locator('#tabs button[data-tf="1m"]').click();
+              await page.clock.runFor(1500);
+              assert(await page.evaluate(()=>data.streamBars?.['1m']?.filter(b=>b.provisional).length>=2));
+              assert.deepEqual(errors,[]);
+              console.log('BROWSER_OK eight tabs, focus/details, HTF, ranking, live minute rollover and reload retention; 390px mobile; simulated WebSocket, real REST history');
+            }finally{if(browser)await browser.close();server.close()}
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
