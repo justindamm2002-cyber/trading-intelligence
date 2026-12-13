@@ -1,8 +1,8 @@
-name: Bitunix research history capture (one-off)
+name: Bitunix research incremental capture (manual/one-off)
 on:
   push:
     branches:
-      - v039-bitunix-deep-capture
+      - v039-bitunix-incremental-capture
     paths:
       - '.github/workflows/research-deep-capture.yml'
   workflow_dispatch:
@@ -23,7 +23,7 @@ jobs:
           endpoint='https://fapi.bitunix.com/api/v1/futures/market/kline'
           step=60000
           cut=int(time.time()*1000)//900000*900000
-          target=14400+(cut%86400000)//step
+          target=600
           root=Path('research-capture');root.mkdir()
           class NoRedirect(urllib.request.HTTPRedirectHandler):
               def redirect_request(self,*a,**kw): return None
@@ -50,7 +50,7 @@ jobs:
           complete=True
           for symbol in ('BTCUSDT','SOLUSDT'):
               out=root/symbol;out.mkdir();cursor=cut;allrows=[];entries=[];failure=None
-              for n in range(90):
+              for n in range(4):
                   if len(allrows)>=target: break
                   try:
                       for attempt in range(2):
@@ -83,7 +83,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bitunix-deep-raw-capture
+          name: bitunix-incremental-raw-capture
           path: research-capture/
           if-no-files-found: error
           retention-days: 7
