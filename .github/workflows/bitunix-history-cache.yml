@@ -143,10 +143,14 @@ jobs:
           console.log('DYNAMIC_CORE_OK near-close prefix and gap guard');
 
           JS
+      - name: Build bounded rolling history from collected data (no exchange requests)
+        run: |
+          git show FETCH_HEAD:qa/rolling-cache.py > /tmp/ti-rolling-cache.py
+          python3 /tmp/ti-rolling-cache.py . market-rolling
       - name: Publish public market cache only
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add market-history/SOLUSDT.json market-history/BTCUSDT.json
+          git add market-history/SOLUSDT.json market-history/BTCUSDT.json market-rolling/SOLUSDT.json market-rolling/BTCUSDT.json
           git diff --cached --quiet || git commit -m "Refresh public Bitunix history"
           git push origin HEAD:market-data
