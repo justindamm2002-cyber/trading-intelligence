@@ -145,12 +145,20 @@ jobs:
           JS
       - name: Build bounded rolling history from collected data (no exchange requests)
         run: |
-          git show FETCH_HEAD:qa/rolling-cache.py > /tmp/ti-rolling-cache.py
-          python3 /tmp/ti-rolling-cache.py . market-rolling
+          temp="$(mktemp -d)"
+          if [ -d market-rolling ]; then cp -a market-rolling/. "$temp/"; fi
+          if git show FETCH_HEAD:qa/rolling-cache.py > /tmp/ti-rolling-cache.py && python3 /tmp/ti-rolling-cache.py . "$temp"; then
+            mkdir -p market-rolling
+            cp "$temp/SOLUSDT.json" "$temp/BTCUSDT.json" market-rolling/
+            git add market-rolling/SOLUSDT.json market-rolling/BTCUSDT.json
+          else
+            echo "::warning::Rolling history rejected; publishing existing normal cache only"
+          fi
+          rm -rf "$temp"
       - name: Publish public market cache only
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add market-history/SOLUSDT.json market-history/BTCUSDT.json market-rolling/SOLUSDT.json market-rolling/BTCUSDT.json
+          git add market-history/SOLUSDT.json market-history/BTCUSDT.json
           git diff --cached --quiet || git commit -m "Refresh public Bitunix history"
           git push origin HEAD:market-data
