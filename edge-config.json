@@ -1,4 +1,5 @@
 {
   "endpoint": "https://trading-intelligence-history.justindamm2002.workers.dev",
-  "historyDepth": false
+  "historyDepth": false,
+  "historyDepthSource": "github"
 }
