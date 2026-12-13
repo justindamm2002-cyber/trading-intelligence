@@ -19,6 +19,7 @@ jobs:
           import {createRequire} from 'node:module';
           import {createHash} from 'node:crypto';
           import {livePreviewResponse} from './edge/live-preview.mjs';
+          import {previewResponse} from './edge/preview-page.mjs';
           const {chromium}=createRequire(import.meta.url)('/tmp/ti-qa/node_modules/playwright');
           const host='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev';
           const url=host+'/chart-live-preview/';
@@ -26,17 +27,21 @@ jobs:
           for(let i=0;i<5;i++){
             r=await fetch(url,{signal:AbortSignal.timeout(8000)});
             console.log('DEPLOYMENT '+JSON.stringify({status:r.status,marker:r.headers.get('X-TI-Preview')}));
-            if(r.status===200&&r.headers.get('X-TI-Preview')==='live-rolling-test2')break;
+            if(r.status===200&&r.headers.get('X-TI-Preview')==='live-rolling-bridge-test3')break;
             await new Promise(resolve=>setTimeout(resolve,7000));
           }
-          assert.equal(r.headers.get('X-TI-Preview'),'live-rolling-test2');
+          assert.equal(r.headers.get('X-TI-Preview'),'live-rolling-bridge-test3');
           const sha=html=>createHash('sha256').update(html).digest('hex');
           assert.equal(sha(await r.text()),sha(await livePreviewResponse(new Request(url)).text()));
+          const archive=await fetch(host+'/chart-preview/',{signal:AbortSignal.timeout(8000)});
+          assert.equal(archive.headers.get('X-TI-Preview'),'historical-20261213-2144-weekly');
+          assert.equal(sha(await archive.text()),sha(await previewResponse(new Request(host+'/chart-preview/')).text()));
+          console.log('HISTORICAL_UNCHANGED_OK');
           const b=await chromium.launch({channel:'chrome',headless:true,args:['--no-sandbox']});
           try{
             const p=await b.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
             const errors=[],unexpected=[],github=[],sockets=[];
-            let messages=0;
+            let messages=0,indicatorCount=0,geometryCount=0;const timings=[];
             p.on('pageerror',e=>errors.push(e.message));
             p.on('websocket',s=>{sockets.push(s.url());s.on('framereceived',()=>messages++)});
             await p.route('**/*',r=>{
@@ -60,7 +65,52 @@ jobs:
               assert(requests[0].includes('/market-rolling/'+symbol+'.json'));
               if(requests.length===2)assert(requests[1].includes('/market-history/'+symbol+'.json'));
               console.log('HOSTED_LIVE_OK '+JSON.stringify({...state,githubRequests:requests.length,exchangeRestRequests:0}));
+              const frames=await p.evaluate('data.frames');
+              for(const [t,f] of Object.entries(frames)){
+                const a=f.bars,c=a.map(b=>b.c),last=a.at(-1),near=(x,y)=>Number.isFinite(x)&&Math.abs(x-y)<=1e-8*Math.max(1,Math.abs(y));
+                assert(a.length>=200);assert(a.every((b,i)=>!i||b.t-a[i-1].t===f.step));assert(last.t+f.step-1===f.end);
+                for(const n of [21,50,200]){let ema=c[0];for(let i=1;i<c.length;i++)ema=(2*c[i]+(n-1)*ema)/(n+1);assert(near(last['ema'+n],ema));indicatorCount++;}
+                for(const n of [6,12,24]){
+                  let g=0,l=0;for(let i=1;i<=n;i++){g+=Math.max(0,c[i]-c[i-1]);l+=Math.max(0,c[i-1]-c[i])}g/=n;l/=n;
+                  for(let i=n+1;i<c.length;i++){g=(g*(n-1)+Math.max(0,c[i]-c[i-1]))/n;l=(l*(n-1)+Math.max(0,c[i-1]-c[i]))/n;}
+                  assert(near(last['rsi'+n],l?100-100/(1+g/l):g?100:50));indicatorCount++;
+                }
+                const atr=[];let trSum=0;
+                for(let i=1;i<a.length;i++){const tr=Math.max(a[i].h-a[i].l,Math.abs(a[i].h-a[i-1].c),Math.abs(a[i].l-a[i-1].c));trSum=i<=14?trSum+tr/14:(13*trSum+tr)/14;if(i>=14)atr[i]=trSum;}
+                for(const z of f.gaps){
+                  const i=z.i,b=a[i],pre=a[i-2],after=a.slice(i+1);assert(i>=2&&atr[i-1]>0);
+                  if(z.side==='bull'){assert(b.l>pre.h+.05*atr[i-1]);assert(near(z.lo,pre.h));assert(near(z.hi,Math.min(b.l,...after.map(x=>x.l))));}
+                  else{assert(b.h<pre.l-.05*atr[i-1]);assert(near(z.hi,pre.l));assert(near(z.lo,Math.max(b.h,...after.map(x=>x.h))));}
+                  assert(z.lo<z.hi&&z.remaining>0&&z.remaining<=1);geometryCount++;
+                }
+                for(const z of f.obs){
+                  const i=z.confirmI,j=z.sourceI,b=a[j],q=a[i],bull=z.side==='bull',sign=bull?1:-1;assert(i-j>=1&&i-j<=3&&i>=15);
+                  assert(!q.boundsAdjusted&&!b.boundsAdjusted&&sign*(b.c-b.o)<0&&sign*(q.c-q.o)>=atr[i-1]-1e-9);
+                  assert(bull?q.c>Math.max(...a.slice(i-10,i).map(x=>x.h)):q.c<Math.min(...a.slice(i-10,i).map(x=>x.l)));
+                  assert(near(z.lo,b.l)&&near(z.hi,b.h));assert(a.slice(j+1).every(x=>bull?x.c>=b.l:x.c<=b.h));geometryCount++;
+                }
+                for(const z of f.lsobs){
+                  const i=z.confirmI,j=z.sourceI,r=z.referenceI,b=a[j],q=a[i],bull=z.side==='bull',sign=bull?1:-1;
+                  assert(i-j>=1&&i-j<=3&&j>=r+3);assert(!b.boundsAdjusted&&!q.boundsAdjusted&&!a[r].boundsAdjusted);
+                  assert(near(z.referencePrice,bull?a[r].l:a[r].h));
+                  assert(bull?b.l<z.referencePrice&&b.c>z.referencePrice:b.h>z.referencePrice&&b.c<z.referencePrice);
+                  assert(sign*(q.c-q.o)>=atr[i-1]-1e-9);assert(bull?q.c>b.h:q.c<b.l);
+                  assert(near(z.lo,b.l)&&near(z.hi,b.h));assert(a.slice(i+1).every(x=>bull?x.c>=b.l:x.c<=b.h));geometryCount++;
+                }
+                for(const z of f.majorLevels){
+                  const i=a.findIndex(x=>x.t===z.t),hi=z.kind==='resistance';assert(i>=2&&i<a.length-2);assert(near(z.p,hi?a[i].h:a[i].l));
+                  assert(a.slice(i-2,i+3).every((x,j)=>j===2||(hi?z.p>x.h:z.p<x.l)));
+                  assert(a.slice(i+1).every(x=>hi?x.c<=z.p:x.c>=z.p));geometryCount++;
+                }
+                console.log('LIVE_INDICATORS_GEOMETRY_OK '+JSON.stringify({symbol,t,n:a.length,ema200SeedWeight:Math.pow(199/201,a.length-1),fvg:f.gaps.length,ob:f.obs.length,lsob:f.lsobs.length,levels:f.majorLevels.length}));
+              }
+              for(const t of ['1w','1d','4h','1h','15m','10m','5m','3m','1m']){
+                const ms=await p.evaluate(t=>{const start=performance.now();document.querySelector('#tabs button[data-tf="'+t+'"]').click();return performance.now()-start},t);
+                assert.equal(await p.evaluate('tf'),t);timings.push(ms);
+              }
             }
+            assert.equal(indicatorCount,108);assert(geometryCount>0);timings.sort((a,b)=>a-b);
+            console.log('LIVE_AUDIT_OK '+JSON.stringify({indicatorCount,geometryCount,frameSwitches:timings.length,p95SyncMs:timings[Math.ceil(.95*timings.length)-1],maxSyncMs:timings.at(-1)}));
             assert.equal(unexpected.length,0,JSON.stringify(unexpected));
             assert.equal(errors.length,0,JSON.stringify(errors));assert(sockets.includes('wss://fapi.bitunix.com/public/')&&messages>0);
             console.log('HOSTED_STREAM_OK '+JSON.stringify({sockets:sockets.length,messages,githubRequests:github.length,exchangeRestRequests:0}));
