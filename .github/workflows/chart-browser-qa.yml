@@ -43,6 +43,27 @@ jobs:
             for(const [t,a] of Object.entries(rows)){const f=TI.frame(a,TI.native[t]??(t==='3m'?180000:600000));assert.equal(f.bars.length,Math.min(200,a.length));assert.equal(f.bars.at(-1).rsi,f.rsi);assert.equal(f.bars.at(-1).hist,f.hist.at(-1));assert(f.piv.every(z=>z.i>=0&&z.i<f.bars.length-2));}
             console.log('FULL_HISTORY_OK',p.symbol);
           }
+
+          // Deterministic analyst-panel contract: synthetic unit values, never market observations.
+          {
+            const step=60000,base={t:0,o:10,h:11,l:9,c:10,v:5,ema21:9,ema50:10,rsi:41,macd:-1,signal:0,hist:-1};
+            const bars=[base,{...base,t:step,ema21:11,rsi:45,macd:1,hist:1,boundsAdjusted:true},{...base,t:2*step,ema21:11,rsi:46,macd:.5,hist:.5,provisional:true}];
+            const f={bars,n:200,end:3*step-1,step,piv:[],ema200:12,relvol:1.2,streamCount:1};
+            const q=TI.analystReview({'1m':f,'1h':{...f,step:3600000,end:3599999}},'1m',4*step);
+            assert.deepEqual(q.frames.map(x=>x.tf),['1h','1m']);assert.equal(q.local.pending,1);
+            assert.equal(q.local.emaCross.direction,'aufwärts');assert.equal(q.local.emaCross.closeAt,2*step);
+            assert.equal(q.local.macdCross.quality,'adjusted');assert.equal(q.local.quality,'adjusted_provisional');
+            assert.equal(q.local.momentum,'Positives Histogramm schrumpft');assert.equal(q.local.rsiDelta,1);
+            assert.equal(q.local.provisional,true);assert(q.local.seedWeight>.01);
+            const unknown=TI.analystReview({'1m':{...f,bars:bars.map(({macd,signal,...x})=>x)}},'1m',null);
+            assert.equal(unknown.local.macdCross,null);
+            const touched=TI.analystReview({'1m':{...f,bars:bars.map((b,i)=>({...b,macd:[-1,0,1][i]}))}},'1m',null);
+            assert.deepEqual(touched.local.macdCross,{direction:null,checked:2});
+            const neg=TI.analystReview({'1m':{...f,bars:bars.map((b,i)=>({...b,hist:[-2,-1,-.5][i]}))}},'1m',null);
+            assert.equal(neg.local.momentum,'Negatives Histogramm erholt sich');
+            assert.equal(TI.windowQuality([]),'unknown');assert.equal(TI.windowQuality([base]),'reported');
+            console.log('ANALYST_CONTRACT_OK strict crossings, missing indicators, momentum, provenance, pending intervals, EMA warm-up');
+          }
           (async()=>{
             const server=http.createServer((req,res)=>{if(req.url.startsWith('/annotations-')){res.setHeader('content-type','application/json');return res.end('{}')}res.setHeader('content-type','text/html');res.end(html)});
             await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -279,6 +300,29 @@ jobs:
               console.log('CANDLE_CLOCK_OK all eight timeframes, second updates, interval rollover, hidden in historical view');
               assert(await p5.evaluate(()=>typeof TI.structureEvidence==='function'&&Array.isArray(TI.structureEvidence(data.frames['1m']).breaks)));
               console.log('DYNAMIC_OK contiguous update, gap freeze, current/early/invalid rejection, reconciliation, dashboard timestamps, expanded chart, gesture toggle');
+
+              // New descriptive review integrated in the accepted browser; no additional network request.
+              assert.equal(await p5.locator('#reviewFrames .level').count(),8);
+              assert((await p5.locator('#reviewStatus').innerText()).includes('Bitunix-Kerzen'));
+              assert((await p5.locator('#reviewMomentum').innerText()).includes('MACD'));
+              assert((await p5.locator('#reviewLimits').innerText()).includes('keine Liquidationscluster'));
+              assert(await p5.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
+              const qMeta=await p5.evaluate(()=>Object.values(data.frames).every(f=>[...f.piv,...f.gaps,...f.obs,...f.majorLevels].every(z=>['reported','adjusted','provisional','adjusted_provisional'].includes(z.quality))));
+              assert(qMeta);
+              for(const t of ['1d','4h','1h','15m','10m','5m','3m','1m']){
+                await p5.locator('#tabs button[data-tf="'+t+'"]').click();
+                assert((await p5.locator('#reviewStatus').innerText()).includes(' · '+t+' · '));
+                assert.equal(await p5.locator('#reviewFrames .level').count(),8);
+              }
+              await p5.locator('#left').click();
+              assert((await p5.locator('#reviewStatus').innerText()).includes('aktuelle Analyse ausgeblendet'));
+              assert.equal(await p5.locator('#reviewFrames .level').count(),0);
+              await p5.locator('#reset').click();assert.equal(await p5.locator('#reviewFrames .level').count(),8);
+              await p5.locator('#archive').click({force:true}).catch(async()=>{await p5.locator('#archive').evaluate(e=>e.click())});
+              assert((await p5.locator('#reviewStatus').innerText()).includes('Archiv / Import, nicht live'));
+              assert((await p5.locator('#reviewMomentum').innerText()).includes('Kreuzprüfung nicht vollständig möglich'));
+              assert.deepEqual(err5,[]);
+              console.log('VISUAL_ANALYST_OK eight frame summaries, selected context, quality labels, historical hide, archive separation, mobile width');
               console.log('BROWSER_OK eight tabs, focus/details, HTF, ranking, live minute rollover and reload retention; 390px mobile; simulated WebSocket, real REST history');
             }finally{if(browser)await browser.close();server.close()}
           })().catch(e=>{console.error(e);process.exit(1)});
