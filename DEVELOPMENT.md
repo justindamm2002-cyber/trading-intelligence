@@ -1,21 +1,21 @@
-# Trading Intelligence — development checkpoint 08
+# Trading Intelligence — V0.38 LiveBridge 08.7 checkpoint
 
 Goal: personal human-in-the-loop analyst, not execution software. Top-down BTC/SOL market interpretation, concise chart overlays, independent context and auditable forecasts. No trading account access or orders.
 
-## Release state
-- 05 is preserved in git history (blob ad3aaf14d4c30e6f8d730d78bc8e41d4c5279ed1).
-- 06–08 merged in 1b22d154b58ed5a72c8efd7b6dcf0f46dd15e816; Pages deployment 49103107800 succeeded.
-- Mobile browser test 49103021254 passed using real REST history and simulated WS: minute rollover, gap guard, contiguous provisional indicator update, eight timeframes, reload retention, dashboard freshness, gesture/expanded toggles.
-- Actual cache validation 49103291149 passed 16 frames.
-- Live WS parity 49103167488: two observed 1m candles, all eight OHLC fields matched official REST; BTC volume was 4.5774 versus 4.6845, SOL volume matched. Small diagnostic, not validation of all intervals.
-- Stream timestamps are message timestamps, not explicit exchange close flags. Near-close observations (last 5s) remain provisional. Missing data prevents analytical extension; REST overrides.
-- Edge endpoint source in edge/; not deployed. GitHub scheduled cache is still delayed and can expire.
+## Accepted implementation, 2026-12-13
+- User confirmed gap-free timeframe switching and good mobile gestures/zoom in 08.2. Earlier releases remain in git.
+- PR 4: optional history extension and contiguous merge; fresh REST overrides overlap. No fabricated bars.
+- PR 5: paced depth requests; first production probes revealed rate limiting.
+- PR 6: optional direct depth disabled; explicit health/version endpoint.
+- PR 7: independent hourly same-venue GitHub historical prefix, published to market-data, 800 1m and 600 5m for both markets; Cloudflare only fresh history. Browser merges validated overlap; if unavailable retains short fresh history. Config commit 61688115e4bd95bb4d850d7a9d10a0fd33f5217b.
+- PR 8: confirmed Bitunix 10006 request-rate error; per-closed-interval frame cache, sequential fetches and one bounded retry; structure evidence, confirmed RSI/MACD divergence candidates, actual event candle-close times. Numerical independent reference: 144/144 values on 16 frames (run 49110242403). Tests use matching first-value EMA seed and Wilder initialization, not TradingView parity.
+- PR 9: inspect zone labels, persist selected candle, avoid misleading current overlays in historical view, reduce axis label collisions. Mobile browser test 49110501931 succeeded (390px, real REST history, simulated WS and transport).
+- Production acceptance run 49110522308 succeeded: Cloudflare version 06.5, 6/6 repeated live history requests, combined 800/600 for both symbols; 16 frames, 144 numerical comparisons, causal structure event tests. Cold/uncached rounds 4043/2592ms, warm 22/33ms, later 499/480ms. Small sample, not SLA.
+- 08.7 merged 2aabbee97462becdb309cbd306afbac3ac00476b. No original research engine replaced.
 
-## Next gates
-1. Deploy restricted same-venue on-demand read-only history service; confirm reachability, latency, limits, and backfill on actual mobile browser. Keep fallback and explicit stale labels. No fabricated bars.
-2. Broader live WS/REST parity across symbols, frames and market regimes; compare actual corrected indicators and isolate source OHLC issues.
-3. Improve UI: actual gesture tests on iOS, readable labels, tap zone details, RSI/MACD subcharts; maintain focus caps.
-4. V0.39: original engines stay in private research archive; map inputs and outputs without silently substituting missing data. Analyst annotation synchronization, fundamentals, derivatives, provenance; separate automatic monitoring from analyst judgment.
-5. V0.40: pre-outcome timestamped analytical forecasts and immutable evaluation records; event logging with source/finality and correction status.
-6. V0.41: independent prospective evaluation of direction, calibration, data integrity, relevance and usability; no guarantee of predictive edge.
-7. V1.0: release only once acceptance criteria are met. Preserve all original research; no public upload of private materials or account details.
+## Known limitations and gate before V0.39
+- Long-term live reliability is not proven. Shared egress rate limiting can recur; fallback remains GitHub and freshness/loss is explicitly displayed. Optional direct Worker depth remains off.
+- Exchange OHLC anomalies: original 114/2800 diagnostic; bounds are minimally expanded for calculations, original values retained and flags propagated to derived frames. No claim that corrected extrema equal actual trade extrema. Profiles approximate using candle VWAP/HLC3, not trade-level VAP.
+- Higher native frames still 200 rows; derived 3m/10m ~266/299 when full prefix. EMA200 short warmup flagged. Relevance ranking/structure/divergences are descriptive heuristics; no prediction accuracy claim. WS near-close observations remain provisional.
+- User-device acceptance of 08.7 zone interaction and longer live WS/REST parity remain open. No V0.39 work initiated.
+- Next: mobile acceptance and prospective longer monitoring of freshness, rate errors, reconciliation. V0.39 only after agreed gate; connect original private research engines, analyst annotations and external context, not a trading bot. V0.40 timestamped learning/evaluation records; V0.41 independent quality; V1.0 only after acceptance.
