@@ -34,8 +34,9 @@ jobs:
           const expected={iss:'https://token.actions.githubusercontent.com',aud,repository:'justindamm2002-cyber/trading-intelligence',repository_id:'1494881260',repository_owner_id:'368514105',ref:'refs/heads/chart-first-worker-integration',workflow_ref:'justindamm2002-cyber/trading-intelligence/.github/workflows/chart-first-pilot-start.yml@refs/heads/chart-first-worker-integration',event_name:'push',runner_environment:'github-hosted'};
           console.log('IDENTITY_CLAIMS '+JSON.stringify(Object.fromEntries(Object.entries(expected).map(([k,v])=>[k,{matches:String(claims[k])===v,actual:claims[k]??null}]))));
           console.log('IDENTITY_TIMING '+JSON.stringify({alg:header.alg,kidPresent:!!header.kid,iat:claims.iat,nbf:claims.nbf,exp:claims.exp,now:Math.floor(Date.now()/1000),lifetime:claims.exp-claims.iat}));
-          const local=await verifyIdentity(token,async(u,opt)=>{const r=await fetch(u,opt);console.log('IDENTITY_JWKS '+r.status);return r});
+          const local=await verifyIdentity(token,async(u,opt)=>{const r=await fetch(u,opt);console.log('IDENTITY_JWKS '+r.status);const keys=await r.clone().json();const k=keys.keys.find(x=>x.kid===header.kid);if(k)console.log('IDENTITY_PUBLIC_KEY '+JSON.stringify({kty:k.kty,alg:'RS256',use:'sig',kid:k.kid,n:k.n,e:k.e}));return r});
           console.log('IDENTITY_LOCAL '+local);assert(local,'signed identity rejected in local verification; no start sent');
+          console.log('IDENTITY_DIAGNOSTIC_ONLY no start request');process.exit(0);
           const start=await fetch(aud,{method:'POST',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});
           const result=await start.json();console.log('PILOT_START '+JSON.stringify({status:start.status,result}));
           assert.equal(start.status,200);assert.equal(result.pilotId,pilot);assert(result.started||result.alreadyUsed);
