@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: npm install --prefix /tmp/ti-qa playwright --no-audit --no-fund
-      - name: Verify actual hosted page, public cache and one real public WebSocket
+      - name: Recheck deployed route and one real public WebSocket
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
