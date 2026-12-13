@@ -66,6 +66,8 @@ jobs:
           const moduleObj={exports:{}};
           new Function('module',code.slice(start,end))(moduleObj);
           const TI=moduleObj.exports;
+          const rel=html.split('/* TI_RELEVANCE_BEGIN */')[1].split('/* TI_RELEVANCE_END */')[0];
+          const R=new Function(rel+';return {rankedFvgs,pickFvgs,higherContext}')();
           for(const symbol of ['SOLUSDT','BTCUSDT']){
             const p=JSON.parse(fs.readFileSync('market-history/'+symbol+'.json','utf8'));
             const a={};
@@ -76,13 +78,38 @@ jobs:
             }
             a['3m']=TI.aggregate(a['1m'],3,60000);
             a['10m']=TI.aggregate(a['5m'],2,300000);
+            const calculated={};
             for(const [t,rows] of Object.entries(a)){
               const frame=TI.frame(rows,TI.native[t]??(t==='3m'?180000:600000));
+              calculated[t]=frame;
               assert.equal(frame.bars.length,40);
               assert(Number.isFinite(frame.rsi)&&Number.isFinite(frame.profile.poc)&&frame.atr>0);
-              console.log('CHART_OK',symbol,t,rows.length,'close',frame.bars.at(-1).c);
+              assert(frame.profile.vwapCount>=0&&frame.profile.vwapCount<=60);
+              for(const z of frame.gaps){assert(z.remaining>0&&z.remaining<=1&&z.lo>=z.originalLo&&z.hi<=z.originalHi);const i=rows.length-40+z.i;assert(i>=2);const after=rows.slice(i+1);if(z.side==='bull'){assert.equal(z.lo,rows[i-2].h);assert.equal(z.hi,Math.min(rows[i].l,...after.map(b=>b.l)));}else{assert.equal(z.hi,rows[i-2].l);assert.equal(z.lo,Math.max(rows[i].h,...after.map(b=>b.h)));}}
+              for(const z of frame.majorLevels){const i=rows.findIndex(b=>b.t===z.t);assert(i>=2&&i<rows.length-2);assert(rows.slice(i+1).every(b=>z.kind==='resistance'?b.c<=z.p:b.c>=z.p));}
+              console.log('CHART_OK',symbol,t,rows.length,'close',frame.bars.at(-1).c,'VWAP',frame.profile.vwapCount,'FVG',frame.gaps.length);
+            }
+            for(const [t,f] of Object.entries(calculated)){
+              const price=f.bars.at(-1).c;
+              for(const detail of [false,true]){
+                const h=R.higherContext(calculated,t,price,detail);
+                assert(h.every(z=>calculated[z.tf].step>f.step));
+                assert(h.filter(z=>z.kind==='support').length<=(detail?2:1));
+                assert(h.filter(z=>z.kind==='resistance').length<=(detail?2:1));
+                const ranked=R.rankedFvgs(f,price,h),sel=R.pickFvgs(ranked,price,detail);
+                assert(sel.length<=(detail?3:2));
+                assert(sel.every(z=>ranked.some(q=>q.rank===z.rank)));
+                for(let i=0;i<sel.length;i++)for(let j=i+1;j<sel.length;j++){let x=sel[i],y=sel[j];assert(Math.max(0,Math.min(x.hi,y.hi)-Math.max(x.lo,y.lo))/Math.min(x.hi-x.lo,y.hi-y.lo)<.5);}
+              }
+              console.log('RELEVANCE_OK',symbol,t);
             }
           }
+          const levels=(step,majorLevels)=>({step,atr:1,majorLevels});
+          const h=R.higherContext({'1m':levels(60000,[]),'1h':levels(3600000,[{p:101,lo:100.8,hi:101,kind:'resistance'}]),'4h':levels(14400000,[{p:104,lo:103.5,hi:104,kind:'resistance'}])},'1m',100,false);
+          assert.equal(h[0].tf,'4h');assert.equal(h[0].p,104);
+          const ranked=R.rankedFvgs({atr:1,gaps:[{i:10,lo:101,hi:102,side:'bear',impulse:2,touched:false,remaining:1},{i:9,lo:101.1,hi:102.1,side:'bear',impulse:1,touched:true,remaining:.4},{i:8,lo:99,hi:99.5,side:'bull',impulse:1,touched:false,remaining:1}]},100,[]);
+          assert.equal(ranked[0].i,10);assert.equal(R.pickFvgs(ranked,100,true).length,2);
+          console.log('RELEVANCE_SYNTHETIC_OK strategic HTF, priority, overlap cap');
           // Reproduce reported 11:36 cache / 11:42 browser join.
           const step=60000,base=Date.UTC(2026,11,13,10,36),now=base+6*step+12000;
           const channels={'1m':'1min'},steps={'1m':step};
