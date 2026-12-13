@@ -47,6 +47,28 @@ jobs:
                 assert(await page.evaluate(()=>context(data.frames[tf]).gaps.length)<=3);
                 await page.locator('#focus').click();
               }
+              await page.locator('#tabs button[data-tf="1m"]').click();
+              assert.equal(await page.evaluate(()=>data.frames['1m'].bars.length),200);
+              for(let i=0;i<4;i++)await page.locator('#zoomOut').click();
+              assert.equal(await page.evaluate(()=>count),200);
+              assert.equal(await page.locator('#chart .candle').count(),200);
+              await page.locator('#zoomIn').click();assert(await page.evaluate(()=>count<200));
+              await page.locator('#left').click();assert(await page.evaluate(()=>offset>0));
+              await page.locator('#reset').click();assert.equal(await page.evaluate(()=>offset),0);
+              assert.equal(await page.evaluate(()=>count),40);
+              const scaleBefore=await page.locator('#chart').innerHTML();
+              await page.locator('#priceScale').evaluate(e=>{e.value='3';e.dispatchEvent(new Event('input',{bubbles:true}))});
+              assert.equal(await page.evaluate(()=>priceScale),3);
+              assert.notEqual(await page.locator('#chart').innerHTML(),scaleBefore);
+              await page.locator('#reset').click();
+              assert.equal(await page.evaluate(()=>priceScale),1);
+              assert.equal(await page.locator('#levels').isVisible(),false);
+              await page.getByText('Wichtige Kursbereiche & Indikatorwerte',{exact:true}).click();
+              assert.equal(await page.locator('#levels').isVisible(),true);
+              await page.getByText('Wichtige Kursbereiche & Indikatorwerte',{exact:true}).click();
+              assert.equal(await page.locator('#levels').isVisible(),false);
+              assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
+              console.log('ZOOM_COMPACT_OK 200 candles, horizontal zoom, pan/reset, price scale and collapsible details at 390px');
               assert((await page.locator('#htfHint').innerText()).includes('4H')||(await page.locator('#htfHint').innerText()).includes('1D'));
               assert(await page.locator('#fvgRanking').count()===1);
               await page.waitForFunction(()=>typeof TI==='object');
@@ -114,6 +136,7 @@ jobs:
               assert.notEqual(await page2.evaluate(()=>data.frames['1m'].rsi),old.rsi);
               assert((await page2.locator('#indicatorTime').innerText()).includes('vorläufig'));
               assert((await page2.locator('#countdown').innerText()).includes('Nächste Zeitgrenze'));
+              assert(await page2.evaluate(()=>valid(data)));
               assert.deepEqual(errors2,[]);
               console.log('DYNAMIC_OK contiguous update, gap freeze, current/early/invalid rejection, reconciliation, dashboard timestamps, expanded chart, gesture toggle');
               console.log('BROWSER_OK eight tabs, focus/details, HTF, ranking, live minute rollover and reload retention; 390px mobile; simulated WebSocket, real REST history');
