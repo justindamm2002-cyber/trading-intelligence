@@ -2,5 +2,6 @@
   "name": "trading-intelligence-history",
   "main": "worker.mjs",
   "compatibility_date": "2026-12-13",
-  "workers_dev": true
+  "workers_dev": true,
+  "previews": {}
 }
