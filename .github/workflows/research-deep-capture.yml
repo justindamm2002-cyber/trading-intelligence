@@ -2,7 +2,7 @@ name: Bitunix research incremental capture (manual/one-off)
 on:
   push:
     branches:
-      - v039-bitunix-incremental-capture
+      - v039-private-bridge-input
     paths:
       - '.github/workflows/research-deep-capture.yml'
   workflow_dispatch:
@@ -22,7 +22,7 @@ jobs:
           from decimal import Decimal
           endpoint='https://fapi.bitunix.com/api/v1/futures/market/kline'
           step=60000
-          cut=int(time.time()*1000)//900000*900000
+          cut=(int(time.time()*1000)//60000-1)*60000
           target=600
           root=Path('research-capture');root.mkdir()
           class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -79,6 +79,35 @@ jobs:
               complete=complete and status['complete']
           if not complete: raise SystemExit(2)
           PY
+      - name: Capture separate official native frames at identical closed cutoff
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json,time,hashlib,urllib.request,urllib.parse
+          from pathlib import Path
+          p=Path('native-evidence');p.mkdir();m={}
+          for sym in ('BTCUSDT','SOLUSDT'):
+              cut=json.loads(Path('research-capture',sym,'manifest.json').read_text())['cut_ms']
+              manifest={'symbol':sym,'venue':'bitunix-futures-last','asof':cut,'entries':{}}
+              for tf,step in {'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000}.items():
+                  end=cut//step*step;url='https://fapi.bitunix.com/api/v1/futures/market/kline?'+urllib.parse.urlencode(dict(symbol=sym,interval=tf,limit=200,type='LAST_PRICE',endTime=end))
+                  time.sleep(1.3)
+                  with urllib.request.urlopen(url,timeout=10) as r:b=r.read(2000001)
+                  if len(b)>2000000:raise ValueError('oversize')
+                  n=sym+'-'+tf+'.json';(p/n).write_bytes(b);data=json.loads(b)
+                  if data.get('code')!=0:raise ValueError(str(data.get('code')))
+                  manifest['entries'][tf]={'file':n,'sha256':hashlib.sha256(b).hexdigest(),'url':url,'received_at_ms':int(time.time()*1000)}
+              m[sym]=manifest
+          (p/'manifest.json').write_text(json.dumps(m,indent=2))
+          PY
+      - name: Preserve independent native inputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bitunix-bridge-native-evidence
+          path: native-evidence/
+          if-no-files-found: error
+          retention-days: 7
       - name: Preserve raw pages even on incomplete capture
         if: always()
         uses: actions/upload-artifact@v4
