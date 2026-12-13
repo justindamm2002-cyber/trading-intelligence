@@ -8,7 +8,7 @@ const headers={'Content-Type':'application/json; charset=utf-8','Access-Control-
 const response=(body,status=200,extra={})=>new Response(JSON.stringify(body),{status,headers:{...headers,...extra}});
 function numeric(v){if(v===null||v===undefined||v==='')throw Error('Missing number');const n=Number(v);if(!Number.isFinite(n))throw Error('Invalid number');return n}
 export function normalize(payload,step,now){
-  if(payload?.code!==0||!Array.isArray(payload.data))throw Error('Upstream response rejected');
+  if(payload?.code!==0||!Array.isArray(payload.data))throw Error('Upstream response rejected (code '+(typeof payload?.code==='number'?payload.code:'unknown')+')');
   const map=new Map();
   for(const x of payload.data){
     const t=numeric(x.time);
@@ -24,7 +24,7 @@ export function normalize(payload,step,now){
   if(now-(Number(rows.at(-1).time)+step)>step+10000)throw Error('Stale upstream');
   return {code:0,data:rows,boundsIssues:rows.filter(x=>+x.low>Math.min(+x.open,+x.close)||+x.high<Math.max(+x.open,+x.close)).length};
 }
-export function createHandler({fetcher=fetch,clock=Date.now,cache=null}={}){
+export function createHandler({fetcher=fetch,clock=Date.now,cache=null,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
   return async request=>{
     const url=new URL(request.url),o=request.headers.get('Origin');
     if(o&&o!==origin)return response({error:'Origin not allowed'},403);
@@ -41,7 +41,7 @@ export function createHandler({fetcher=fetch,clock=Date.now,cache=null}={}){
         if(p.schema==='ti-history-cache-1'&&p.symbol===symbol&&p.venue==='bitunix-futures-last'&&p.asof<=asof&&asof-p.asof<(deep?90000:12000)&&(!deep||p.depth===true))return response(p);
       }
       const result={schema:'ti-history-cache-1',venue:'bitunix-futures-last',symbol,asof,frames:{},boundsIssues:{},...(deep?{depth:true,depthWarnings:{}}:{})};
-      await Promise.all(Object.entries(intervals).filter(([tf])=>!deep||tf==='1m'||tf==='5m').map(async ([tf,step])=>{
+      const loadFrame=async ([tf,step])=>{
         const q=new URLSearchParams({symbol,interval:tf,limit:'200',type:'LAST_PRICE'});
         const r=await fetcher(upstream+'?'+q,{method:'GET',redirect:'manual',headers:{Accept:'application/json'},signal:AbortSignal.timeout(8000)});
         if(!r.ok)throw Error('Upstream HTTP '+r.status);
@@ -52,7 +52,7 @@ export function createHandler({fetcher=fetch,clock=Date.now,cache=null}={}){
           // Backfill only an adjacent validated page; never let older failures destroy fresh history.
           for(let page=0;page<(tf==='1m'?3:2)&&rows.length<target;page++){
             try{
-              const end=Number(rows[0].time),oldQ=new URLSearchParams({symbol,interval:tf,limit:'200',type:'LAST_PRICE',endTime:String(end)});
+              await sleep(350);const end=Number(rows[0].time),oldQ=new URLSearchParams({symbol,interval:tf,limit:'200',type:'LAST_PRICE',endTime:String(end)});
               const oldR=await fetcher(upstream+'?'+oldQ,{method:'GET',redirect:'manual',headers:{Accept:'application/json'},signal:AbortSignal.timeout(2200)});
               if(!oldR.ok)throw Error('HTTP '+oldR.status);
               const older=normalize(await oldR.json(),step,end).data;
@@ -62,7 +62,8 @@ export function createHandler({fetcher=fetch,clock=Date.now,cache=null}={}){
           }
         }
         result.frames[tf]={code:0,data:rows};result.boundsIssues[tf]=rows.filter(x=>+x.low>Math.min(+x.open,+x.close)||+x.high<Math.max(+x.open,+x.close)).length;
-      }));
+      };
+      if(deep){await sleep(1200);for(const t of ['1m','5m']){await sleep(350);await loadFrame([t,intervals[t]])}}else await Promise.all(Object.entries(intervals).map(loadFrame));
       if(cache){try{await cache.put(key,response(result,200,{'Cache-Control':'public, max-age='+(deep?90:12)}))}catch{}}
       return response(result);
     }catch(e){return response({error:'Bitunix history unavailable or invalid',detail:String(e.message).slice(0,120)},502)}
