@@ -5,7 +5,7 @@ const STEPS={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d'
 const ALLOWED=new Set(['symbol','interval','type','endTime','limit']);
 const response=(body,status=200,extra={})=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Access-Control-Allow-Origin':ORIGIN,'Vary':'Origin','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...extra}});
 // Best-effort per-isolate upstream budget, NOT a global rate limiter or authentication.
-let recent=[],inflight=new Map();
+let recent=[],active=0;
 export async function handleKline(request,fetcher=fetch,cache=null,now=Date.now()){
  const u=new URL(request.url),p=u.searchParams;
  if(u.pathname!=='/kline')return response({error:'not found'},404);
@@ -20,11 +20,10 @@ export async function handleKline(request,fetcher=fetch,cache=null,now=Date.now(
  const key=new URL('/kline',u.origin);key.search=q.toString();if(end===null)key.searchParams.set('_bucket',String(Math.floor((now-offset)/step)));
  const cacheKey=new Request(key.toString());
  if(cache)try{const hit=await cache.match(cacheKey);if(hit)return hit}catch{}
- if(inflight.has(key.href))return (await inflight.get(key.href)).clone();
  const current=Date.now();recent=recent.filter(t=>current-t<1000);
- if(recent.length>=4||inflight.size>=4)return response({error:'upstream budget; retry later'},429,{'Retry-After':'1'});
- recent.push(current);
- const task=(async()=>{
+ if(recent.length>=4||active>=4)return response({error:'upstream budget; retry later'},429,{'Retry-After':'1'});
+ recent.push(current);active++;
+
  try{
   const upstream=await fetcher(UPSTREAM+'?'+q.toString(),{method:'GET',redirect:'error',headers:{Accept:'application/json'},signal:AbortSignal.timeout(6000)});
   if(!upstream.ok)return response({error:'upstream HTTP '+upstream.status},upstream.status===429?429:502,upstream.status===429?{'Retry-After':'1'}:{});
@@ -35,8 +34,5 @@ export async function handleKline(request,fetcher=fetch,cache=null,now=Date.now(
   const out=response(payload,200,{'Cache-Control':'public, max-age='+ (end===null?10:60)});
   if(cache)try{await cache.put(cacheKey,out.clone())}catch{}
   return out;
- }catch{return response({error:'upstream unavailable'},502)}
- })();
- inflight.set(key.href,task);
- try{return (await task).clone()}finally{inflight.delete(key.href)}
+ }catch{return response({error:'upstream unavailable'},502)}finally{active--}
 }
