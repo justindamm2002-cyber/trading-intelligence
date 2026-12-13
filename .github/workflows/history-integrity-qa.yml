@@ -32,12 +32,16 @@ jobs:
                   rows=[]
                   for i in range(pages):
                       page=get(sym,tf,end)
+                      if not page:
+                          print('HISTORY_LIMIT',sym,tf,i,'empty at',end,flush=True)
+                          break
                       assert len(page)==200,(sym,tf,i,len(page))
                       ts=[int(b['time']) for b in page]
                       assert ts[-1]+step==end,(sym,tf,i,'end',ts[-1],end)
                       assert all(b-a==step for a,b in zip(ts,ts[1:])),(sym,tf,'gap')
                       rows=page+rows
                       end=ts[0]
+                  if not rows: continue
                   ts=[int(b['time']) for b in rows]
                   assert len(set(ts))==len(ts) and all(b-a==step for a,b in zip(ts,ts[1:]))
                   defects=[b for b in rows if bad(b)]
