@@ -1,0 +1,75 @@
+name: Chart-first hosted historical UI check
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/chart-first-hosted-ui.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check preview scope and unchanged raw snapshots
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          import {createHash} from 'node:crypto';
+          import {previewResponse} from './edge/preview-page.mjs';
+          import worker from './edge/worker.mjs';
+          const host='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev';
+          const prod='https://trading-intelligence-history.justindamm2002.workers.dev';
+          const page=await worker.fetch(new Request(host+'/chart-preview/'));
+          assert.equal(page.status,200);assert.equal(page.headers.get('X-TI-Preview'),'historical-20261213-2144');
+          const html=await page.text();
+          assert.equal(createHash('sha256').update(html).digest('hex'),'c2061e7b7fa88a6ff43ae0ff499fefb4f490573ee6288eac71f88c75fb7699aa');
+          assert.equal(previewResponse(new Request(prod+'/chart-preview/')),null);
+          assert.equal((await worker.fetch(new Request(host+'/chart-preview/data/ETHUSDT.json'))).status,404);
+          assert.equal((await worker.fetch(new Request(host+'/chart-preview/',{method:'POST'}))).status,405);
+          for(const s of ['BTCUSDT','SOLUSDT']){
+            const p=await (await worker.fetch(new Request(host+'/chart-preview/data/'+s+'.json'))).json();
+            assert.deepEqual(p,JSON.parse(fs.readFileSync('preview-data/market-rolling/'+s+'.json','utf8')));
+            assert.equal(p.asof,1797198255127);assert.equal(p.frames['1m'].data.length,821);assert.equal(p.frames['5m'].data.length,604);
+            console.log('SNAPSHOT_OK '+s);
+          }
+          console.log('SCOPE_OK preview hostname, read-only routes, exact HTML digest and real raw snapshots');
+          JS
+      - name: Test real hosted page in mobile Chromium
+        run: |
+          npm install --prefix /tmp/ti-qa playwright --no-audit --no-fund
+          node <<'JS'
+          const assert=require('node:assert/strict');
+          const {chromium}=require('/tmp/ti-qa/node_modules/playwright');
+          const host='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev';
+          (async()=>{
+            // A new Cloudflare preview build may still be propagating.
+            let resp;for(let i=0;i<5;i++){resp=await fetch(host+'/chart-preview/',{signal:AbortSignal.timeout(8000)});if(resp.headers.get('X-TI-Preview')==='historical-20261213-2144')break;await new Promise(r=>setTimeout(r,5000))}
+            assert.equal(resp.headers.get('X-TI-Preview'),'historical-20261213-2144','Preview deployment not confirmed');
+            const b=await chromium.launch({channel:'chrome',headless:true,args:['--no-sandbox']});
+            try{
+              const p=await b.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
+              const errors=[],external=[],sockets=[];
+              p.on('pageerror',e=>errors.push(e.message));p.on('websocket',s=>sockets.push(s.url()));
+              await p.route('**/*',r=>{if(new URL(r.request().url()).origin===host)return r.continue();external.push(r.request().url());return r.abort()});
+              await p.goto(host+'/chart-preview/',{waitUntil:'domcontentloaded'});
+              await p.waitForFunction("data.symbol==='SOLUSDT' && data.frames['1m'].bars.length===821 && $('liveContent').style.display!=='none'");
+              assert.equal(await p.evaluate("data.asof"),1797198255127);
+              assert.match(await p.locator('#liveStatus').innerText(),/NICHT LIVE/);
+              assert.equal(await p.locator('#candleClock').isVisible(),false);
+              assert.equal(await p.evaluate("data.frames['5m'].bars.length"),604);
+              assert.equal(await p.evaluate("Object.keys(data.frames).length"),8);
+              await p.evaluate("tab('1m');zoomTo(40);offset=30;render()");
+              assert.equal(await p.evaluate('offset'),30);
+              await p.locator('#market').selectOption('BTCUSDT');
+              await p.waitForFunction("data.symbol==='BTCUSDT' && $('liveContent').style.display!=='none'");
+              assert.equal(await p.evaluate("data.frames['1m'].bars.length"),821);
+              assert.equal(await p.evaluate("data.asof"),1797198255127);
+              assert.equal(await p.evaluate("offset"),0);
+              assert.match(await p.locator('#liveStatus').innerText(),/NICHT LIVE/);
+              assert.equal(sockets.length,0);assert.equal(external.length,0,JSON.stringify(external));assert.equal(errors.length,0,JSON.stringify(errors));
+              console.log('HOSTED_OK SOL/BTC 821/604, 8 TF, fixed timestamp, historical label, no live countdown, navigation, symbol change, no exchange/network calls outside preview, no page errors');
+            }finally{await b.close()}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
