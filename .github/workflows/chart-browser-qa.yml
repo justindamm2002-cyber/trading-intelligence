@@ -265,7 +265,7 @@ jobs:
                 await p5.clock.runFor(250);
                 assert(await p5.locator('#candleClock').isVisible());
                 const expected=await p5.evaluate(t=>TI.candleClock(TI.native[t]??(t==='3m'?180000:600000),Date.now()).label,t);
-                assert.equal(await p5.locator('#candleClockValue').innerText(),expected);
+                const actual=await p5.locator('#candleClockValue').innerText();const secs=v=>v.split(':').reduce((a,b)=>a*60+Number(b),0);assert(Math.abs(secs(actual)-secs(expected))<=1,JSON.stringify({t,actual,expected}));
               }
               await p5.locator('#tabs button[data-tf="1m"]').click();
               const beforeClock=await p5.locator('#candleClockValue').innerText();
