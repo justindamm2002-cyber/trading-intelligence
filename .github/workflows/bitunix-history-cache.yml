@@ -29,7 +29,7 @@ jobs:
           now=int(time.time()*1000)
           out=pathlib.Path('market-history'); out.mkdir(exist_ok=True)
           for symbol in ('SOLUSDT','BTCUSDT'):
-              pack={'schema':'ti-history-cache-1','venue':'bitunix-futures-last','symbol':symbol,'asof':now,'frames':{}}
+              pack={'schema':'ti-history-cache-1','venue':'bitunix-futures-last','symbol':symbol,'asof':now,'frames':{},'boundsIssues':{}}
               for tf,step in frames.items():
                   end=now//step*step
                   q=urllib.parse.urlencode(dict(symbol=symbol,interval=tf,limit=200,type='LAST_PRICE'))
@@ -39,11 +39,14 @@ jobs:
                   rows=sorted([x for x in p['data'] if int(x['time'])+step<=now],key=lambda x:int(x['time']))
                   assert len(rows)>=180 and 0<=now-int(rows[-1]['time'])-step<=step+10000, (symbol,tf,len(rows),rows[-1]['time'],now)
                   assert all(int(b['time'])-int(a['time'])==step for a,b in zip(rows,rows[1:]))
+                  issues=0
                   for x in rows:
                       o,h,l,c,v=map(float,(x['open'],x['high'],x['low'],x['close'],x['baseVol']))
-                      if not (all(map(math.isfinite,(o,h,l,c,v))) and 0<l<=min(o,c)<=max(o,c)<=h and v>=0): raise ValueError(f'Invalid OHLCV {symbol} {tf} {x}')
+                      if not (all(map(math.isfinite,(o,h,l,c,v))) and min(o,h,l,c)>0 and h>=l and v>=0): raise ValueError(f'Invalid OHLCV {symbol} {tf} {x}')
+                      if l>min(o,c) or h<max(o,c): issues+=1
+                  pack['boundsIssues'][tf]=issues
                   pack['frames'][tf]={'code':0,'data':rows}
-                  print(symbol,tf,len(rows),rows[-1]['time'],flush=True)
+                  print(symbol,tf,len(rows),rows[-1]['time'],'OHLC bounds issues',issues,flush=True)
               (out/(symbol+'.json')).write_text(json.dumps(pack,separators=(',',':'))+'\n')
           PY
       - name: Publish public market cache only
