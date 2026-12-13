@@ -27,10 +27,10 @@ jobs:
           for(let i=0;i<5;i++){
             r=await fetch(url,{signal:AbortSignal.timeout(8000)});
             console.log('DEPLOYMENT '+JSON.stringify({status:r.status,marker:r.headers.get('X-TI-Preview')}));
-            if(r.status===200&&r.headers.get('X-TI-Preview')==='live-rolling-repair-test4')break;
+            if(r.status===200&&r.headers.get('X-TI-Preview')==='live-rolling-repair-test5')break;
             await new Promise(resolve=>setTimeout(resolve,7000));
           }
-          assert.equal(r.headers.get('X-TI-Preview'),'live-rolling-repair-test4');
+          assert.equal(r.headers.get('X-TI-Preview'),'live-rolling-repair-test5');
           const sha=html=>createHash('sha256').update(html).digest('hex');
           assert.equal(sha(await r.text()),sha(await livePreviewResponse(new Request(url)).text()));
           const archive=await fetch(host+'/chart-preview/',{signal:AbortSignal.timeout(8000)});
@@ -115,38 +115,41 @@ jobs:
             assert.equal(errors.length,0,JSON.stringify(errors));assert(sockets.includes('wss://fapi.bitunix.com/public/')&&messages>0);
             console.log('HOSTED_STREAM_OK '+JSON.stringify({sockets:sockets.length,messages,githubRequests:github.length,exchangeRestRequests:0}));
             await p.close();
-            // Exactly one necessary real repair probe, then stop even on rate limit.
+            // One necessary real repair on BTC 1m; never send additional exchange requests.
             const q=await b.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
             const repairCalls=[],repairErrors=[],repairResponses=[];
+            await q.addInitScript(()=>localStorage.setItem('ti-preferred-tf','1m'));
             q.on('pageerror',e=>repairErrors.push(e.message));
             q.on('response',r=>{if(new URL(r.url()).pathname==='/kline')repairResponses.push({status:r.status(),stamp:r.headers()['x-ti-kline-asof'],retryAfter:r.headers()['retry-after']})});
             await q.route('**/*',r=>{
               const u=new URL(r.request().url());
               if(u.origin===host&&u.pathname==='/kline'){
-                repairCalls.push(u.href);
-                if(repairCalls.length!==1||u.searchParams.get('symbol')!=='SOLUSDT'||u.searchParams.get('interval')!=='5m')return r.abort();
-                return r.continue();
+                if(repairCalls.length||u.searchParams.get('symbol')!=='BTCUSDT'||u.searchParams.get('interval')!=='1m')return r.abort();
+                repairCalls.push(u.href);return r.continue();
               }
-              if(u.origin===host||u.origin==='https://raw.githubusercontent.com'&&/\/market-(rolling|history)\/(BTCUSDT|SOLUSDT)\.json$/.test(u.pathname))return r.continue();
+              // Suppress initial SOL bootstrap in this BTC-only repair test, not the standard test.
+              if(u.pathname.endsWith('/SOLUSDT.json'))return r.abort();
+              if(u.origin===host||u.origin==='https://raw.githubusercontent.com'&&/\/market-(rolling|history)\/BTCUSDT\.json$/.test(u.pathname))return r.continue();
               return r.abort();
             });
             await q.goto(url+'?repair=1',{waitUntil:'domcontentloaded'});
-            await q.waitForFunction("data.symbol==='SOLUSDT' && Object.keys(data.frames).length===9 && $('liveContent').style.display!=='none'");
-            await q.waitForFunction("$('liveQuote').textContent.includes('SOLUSDT') && $('liveStatus').textContent.includes('LIVE-KURS')",{},{timeout:15000});
-            const hasGap=await q.evaluate("data.frames['5m'].end+1<Math.floor(Date.now()/300000)*300000");
+            await q.locator('#market').selectOption('BTCUSDT');
+            await q.waitForFunction("data.symbol==='BTCUSDT' && Object.keys(data.frames).length===9 && $('liveContent').style.display!=='none' && tf==='1m'");
+            await q.waitForFunction("$('liveQuote').textContent.includes('BTCUSDT') && $('liveStatus').textContent.includes('LIVE-KURS')",{},{timeout:15000});
+            const hasGap=await q.evaluate("data.frames['1m'].end+1<Math.floor(Date.now()/60000)*60000");
             if(hasGap||repairCalls.length){
               await q.waitForFunction("$('depthStatus').textContent.includes('bestätigt bis')||$('depthStatus').textContent.includes('Gezielter REST nicht verfügbar')",{},{timeout:20000});
-              const repair=await q.evaluate(()=>({status:$('liveStatus').textContent,detail:$('depthStatus').textContent,stale:!$('staleBanner').hidden,clock:!$('candleClock').hidden,end:data.frames['5m'].end+1,cut:Math.floor(Date.now()/300000)*300000}));
+              const repair=await q.evaluate(()=>({symbol:data.symbol,tf,status:$('liveStatus').textContent,detail:$('depthStatus').textContent,stale:!$('staleBanner').hidden,clock:!$('candleClock').hidden,end:data.frames['1m'].end+1,cut:Math.floor(Date.now()/60000)*60000,n:data.frames['1m'].n,other5mEnd:data.frames['5m'].end+1}));
               assert.equal(repairCalls.length,1);assert.equal(repairResponses.length,1);
               if(repairResponses[0].status===200&&repair.detail.includes('bestätigt bis')){
-                assert(repair.end===repair.cut||repair.end===repair.cut-300000);assert(repairResponses[0].stamp);
+                assert(repair.end===repair.cut||repair.end===repair.cut-60000);assert(repairResponses[0].stamp);
                 console.log('REAL_REPAIR_OK '+JSON.stringify({...repair,...repairResponses[0],requests:1}));
               }else{
                 assert(repair.stale&&!repair.clock);
                 console.log('REAL_REPAIR_BLOCKED '+JSON.stringify({...repair,...repairResponses[0],requests:1}));
               }
             }else{
-              assert.equal(repairCalls.length,0);console.log('REAL_REPAIR_NOT_NEEDED no selected-frame gap');
+              assert.equal(repairCalls.length,0);console.log('REAL_REPAIR_NOT_NEEDED BTC 1m no selected-frame gap');
             }
             assert.equal(repairErrors.length,0,JSON.stringify(repairErrors));await q.close();
           }finally{await b.close()}
