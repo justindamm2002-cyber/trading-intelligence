@@ -70,7 +70,52 @@ jobs:
               await page.locator('#tabs button[data-tf="1m"]').click();
               await page.clock.runFor(1500);
               assert(await page.evaluate(()=>data.streamBars?.['1m']?.filter(b=>b.provisional).length>=2));
+              assert((await page.locator('#marketWatch').innerText()).includes('Datenlücke'));
+              assert(await page.evaluate(()=>data.frames['1m'].streamCount===0));
+              // Independent test of contiguous near-close continuation and confirmed-data precedence.
+              const unit=await page.evaluate(()=>{
+                const step=60000,base=[{t:0,o:10,h:11,l:9,c:10,v:5}];
+                const b={t:step,ts:2*step-1000,o:10,h:12,l:10,c:11,v:8};
+                const m=new Map([[step,b]]);
+                const one=TI.extendConfirmed(base,step,m,2*step+1);
+                const gap=TI.extendConfirmed(base,step,new Map([[2*step,{...b,t:2*step,ts:3*step-1000}]]),3*step);
+                const early=TI.extendConfirmed(base,step,new Map([[step,{...b,ts:step+1000}]]),2*step);
+                const current=TI.extendConfirmed(base,step,m,2*step-1);
+                const bad=TI.extendConfirmed(base,step,new Map([[step,{...b,boundsAdjusted:true}]]),2*step);
+                const match=TI.reconcile([{...b}],m,step);
+                const mismatch=TI.reconcile([{...b,c:10.9}],m,step);
+                return {one:one.added.length,gap:gap.added.length,early:early.added.length,current:current.added.length,bad:bad.added.length,match,mismatch};
+              });
+              assert.equal(unit.one,1);assert.equal(unit.gap+unit.early+unit.current+unit.bad,0);
+              assert.equal(unit.match.checked,1);assert.equal(unit.match.different,0);assert.equal(unit.mismatch.different,1);
+              await page.locator('#expandChart').click();assert(await page.locator('#chart.expanded').count());
+              await page.locator('#gestures').click();assert(await page.locator('#chart.gestures').count());
               assert.deepEqual(errors,[]);
+              // Fresh context with a contiguous stream from the first missing minute.
+              const page2=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
+              const errors2=[];page2.on('pageerror',e=>errors2.push(e.message));
+              let sock2;
+              await page2.route('https://raw.githubusercontent.com/**',r=>r.fulfill({contentType:'application/json',body:JSON.stringify(pack)}));
+              await page2.routeWebSocket('wss://fapi.bitunix.com/public/',w=>{sock2=w});
+              const cut=Math.floor(pack.asof/60000)*60000;
+              await page2.clock.install({time:new Date(cut+56000)});
+              await page2.goto('http://127.0.0.1:'+server.address().port+'/');
+              await page2.waitForFunction(()=>data.source.includes('GitHub-Servercache')&&document.querySelector('#liveContent').style.display!=='none');
+              await page2.locator('#tabs button[data-tf="1m"]').click();
+              const old=await page2.evaluate(()=>({end:data.frames['1m'].end,rsi:data.frames['1m'].rsi}));
+              await page2.waitForFunction(()=>typeof TI==='object');assert(sock2);
+              const ts=await page2.evaluate(()=>Date.now());
+              // Mark snapshot near close but not past boundary; browser clock is frozen for this send.
+              assert(ts>=cut+55000&&ts<cut+60000);
+              sock2.send(mk(ts,57.59));await page2.clock.runFor(500);
+              await page2.clock.fastForward(2500);
+              await page2.waitForFunction(()=>data.frames['1m'].streamCount===1);
+              assert.equal(await page2.evaluate(()=>data.frames['1m'].end),old.end+60000);
+              assert.notEqual(await page2.evaluate(()=>data.frames['1m'].rsi),old.rsi);
+              assert((await page2.locator('#indicatorTime').innerText()).includes('vorläufig'));
+              assert((await page2.locator('#countdown').innerText()).includes('Nächste Zeitgrenze'));
+              assert.deepEqual(errors2,[]);
+              console.log('DYNAMIC_OK contiguous update, gap freeze, current/early/invalid rejection, reconciliation, dashboard timestamps, expanded chart, gesture toggle');
               console.log('BROWSER_OK eight tabs, focus/details, HTF, ranking, live minute rollover and reload retention; 390px mobile; simulated WebSocket, real REST history');
             }finally{if(browser)await browser.close();server.close()}
           })().catch(e=>{console.error(e);process.exit(1)});
