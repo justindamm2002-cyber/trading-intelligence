@@ -1,0 +1,89 @@
+name: Chart-first offline rolling history validation
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['qa/rolling-cache.py','.github/workflows/chart-first-rolling-test.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: market-data
+          path: source-cache
+      - name: Test merger with real cached snapshots and constructed failures
+        shell: bash
+        run: |
+          python3 qa/rolling-cache.py source-cache /tmp/rolling
+          python3 - <<'PY'
+          import importlib.util,json,pathlib,copy
+          spec=importlib.util.spec_from_file_location('rolling','qa/rolling-cache.py')
+          m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+          root=pathlib.Path('source-cache');out=pathlib.Path('/tmp/rolling')
+          n=0
+          def check(label,condition):
+              global n
+              assert condition,label
+              n+=1;print('PASS '+label,flush=True)
+          def rejects(fn):
+              try: fn()
+              except (ValueError,TypeError,KeyError):return True
+              return False
+          for s in m.SYMBOLS:
+              name=s+'.json'
+              latest=json.loads((root/'market-history'/name).read_text())
+              depth=json.loads((root/'market-depth'/name).read_text())
+              p=json.loads((out/name).read_text())
+              _,frames=m.validate(p,s,'rolling')
+              check(s+' real input retained',all(all(frames[tf][int(x['time'])]==x for x in v['data']) for tf,v in latest['frames'].items()))
+              check(s+' real history expanded',len(frames['1m'])>200 and len(frames['5m'])>200)
+              check(s+' timestamp not refreshed artificially',p['asof']==latest['asof'])
+              check(s+' idempotence',m.combine(s,latest,depth,p)==p)
+          s='BTCUSDT';now=1800000000000
+          def frame(tf,ts,size):
+              step=m.STEPS[tf];end=ts//step*step
+              return {'code':0,'data':[dict(time=str(end-i*step),open='100',high='102',low='99',close='101',baseVol='10') for i in range(size,0,-1)]}
+          def pack(ts,kind='latest',sizes=None):
+              keys=['1m','5m'] if kind=='depth' else list(m.STEPS)
+              p={'schema':'ti-rolling-history-1' if kind=='rolling' else 'ti-history-cache-1','venue':m.VENUE,'symbol':s,'asof':ts,'frames':{tf:frame(tf,ts,(sizes or {}).get(tf,200)) for tf in keys}}
+              if kind=='depth':p['depth']=True
+              return p
+          fresh=pack(now);older=pack(now-300000,'depth',{'1m':800,'5m':600})
+          previous=m.combine(s,pack(now-300000),older)
+          p=m.combine(s,fresh,older,previous)
+          check('overlap extends without repeating candles',len(p['frames']['1m']['data'])==805)
+          amended=copy.deepcopy(fresh);amended['frames']['1m']['data'][0]['close']='100.5'
+          q=m.combine(s,amended,older,p)
+          check('new correction wins',any(x==amended['frames']['1m']['data'][0] for x in q['frames']['1m']['data']))
+          gap=pack(now-60000*1000,'depth',{'1m':800,'5m':600})
+          q=m.combine(s,fresh,gap)
+          check('disconnected prefix excluded',len(q['frames']['1m']['data'])==200 and any('disconnected' in x for x in q['rollingWarnings']))
+          bad=copy.deepcopy(fresh);bad['frames']['1m']['data'].pop(50)
+          check('reject source gap',rejects(lambda:m.combine(s,bad)))
+          bad=copy.deepcopy(fresh);bad['symbol']='SOLUSDT'
+          check('reject wrong market',rejects(lambda:m.combine(s,bad)))
+          bad=copy.deepcopy(fresh);bad['frames']['1m']['data'][0]['baseVol']='NaN'
+          check('reject invalid volume',rejects(lambda:m.combine(s,bad)))
+          bad=copy.deepcopy(fresh);bad['frames']['1m']['data'].append(bad['frames']['1m']['data'][0])
+          check('reject duplicate',rejects(lambda:m.combine(s,bad)))
+          bad=copy.deepcopy(fresh);bad['frames']['1m']['data'][-1]['time']=str(now//60000*60000)
+          check('reject unfinished candle',rejects(lambda:m.combine(s,bad)))
+          check('reject time regression',rejects(lambda:m.combine(s,pack(now-60000),None,p)))
+          depthnew=pack(now+300000,'depth',{'1m':800,'5m':600})
+          q=m.combine(s,fresh,depthnew)
+          check('newer optional source not silently backdated',len(q['frames']['1m']['data'])==200 and bool(q['rollingWarnings']))
+          bad=copy.deepcopy(older);bad['frames']['1m']['data'][0]['low']='0'
+          q=m.combine(s,fresh,bad)
+          check('bad optional depth isolated',len(q['frames']['1m']['data'])==200 and bool(q['rollingWarnings']))
+          bad=copy.deepcopy(p);bad['frames']['1m']['data'][0]['low']='0'
+          check('bad rolling history rejected without overwrite',rejects(lambda:m.combine(s,fresh,None,bad)))
+          big=pack(now-300000,'rolling',m.CAPS)
+          q=m.combine(s,fresh,None,big)
+          check('all six hard caps enforced',all(len(q['frames'][tf]['data'])==cap for tf,cap in m.CAPS.items()))
+          check('no mutation of source',len(fresh['frames']['1m']['data'])==200)
+          print('SUMMARY '+str(n)+' checks passed',flush=True)
+          PY
