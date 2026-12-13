@@ -1,0 +1,30 @@
+{
+  "source_ref": "4dd3196a36c1dc1344a73d162131156cf4297f66",
+  "venue": "bitunix-futures-last",
+  "files": {
+    "BTCUSDT.json": {
+      "sha256": "e3b7fa38547d262af0efc5406990a4c5949fa6cbc209721802fe8d32903d7458",
+      "asof": 1797198255127,
+      "frames": {
+        "1m": 821,
+        "5m": 604,
+        "15m": 200,
+        "1h": 200,
+        "4h": 200,
+        "1d": 200
+      }
+    },
+    "SOLUSDT.json": {
+      "sha256": "955f3cb7a28d348860cf44c50b0cab821eaf4ac4ad44e7b44a8622a60aa0346d",
+      "asof": 1797198255127,
+      "frames": {
+        "1m": 821,
+        "5m": 604,
+        "15m": 200,
+        "1h": 200,
+        "4h": 200,
+        "1d": 200
+      }
+    }
+  }
+}
