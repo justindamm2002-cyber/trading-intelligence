@@ -1,0 +1,46 @@
+name: Chart-first isolated live collector pilot (once)
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/chart-first-pilot-start.yml']
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: ti-persistent-pilot-20261214
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Authenticate one bounded pilot and observe initial actual market collection
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const host='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev',root=host+'/collector-pilot',aud=root+'/start',pilot='ti-20261214-pilot-1';
+          const get=async path=>{const r=await fetch(root+path,{signal:AbortSignal.timeout(10000),redirect:'error'});if(!r.ok)throw Error('pilot endpoint '+r.status);return r.json()};
+          let h;for(let i=0;i<5;i++){try{h=await get('/health');if(h.pilotId===pilot)break}catch{}await new Promise(r=>setTimeout(r,5000))}
+          assert(h?.configured&&h.pilotId===pilot);assert(Date.now()<h.deadline);
+          const before=await Promise.all(['BTCUSDT','SOLUSDT'].map(s=>get('/status?symbol='+s)));
+          console.log('PILOT_BEFORE '+JSON.stringify(before.map(x=>({symbol:x.symbol,control:x.control}))));
+          const tokenURL=new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);tokenURL.searchParams.set('audience',aud);
+          const tr=await fetch(tokenURL,{headers:{Authorization:'Bearer '+process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN},redirect:'error',signal:AbortSignal.timeout(8000)});
+          assert.equal(tr.status,200);const token=(await tr.json()).value;assert(typeof token==='string'&&token.length>100);
+          const start=await fetch(aud,{method:'POST',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});
+          const result=await start.json();console.log('PILOT_START '+JSON.stringify({status:start.status,result}));
+          assert.equal(start.status,200);assert.equal(result.pilotId,pilot);assert(result.started||result.alreadyUsed);
+          const base=await Promise.all(['BTCUSDT','SOLUSDT'].map(s=>get('/status?symbol='+s)));
+          assert(base.every(x=>x.control.pilotId===pilot&&Object.keys(x.coverage).length===7));
+          for(let i=0;i<8;i++){
+            const st=await Promise.all(['BTCUSDT','SOLUSDT'].map(s=>get('/status?symbol='+s)));
+            const view=st.map(x=>({symbol:x.symbol,now:x.now,control:x.control,frameAsOf:x.frameAsOf,coverage:x.coverage}));
+            console.log('PILOT_OBSERVATION '+JSON.stringify(view));
+            const c=st[0].control;if(!c.active||c.lastError)break;
+            if(st.every(x=>x.frameAsOf['1m']>1797205369861&&x.coverage['1m'].missing<=1)&&c.leaseCalls>=4)break;
+            await new Promise(r=>setTimeout(r,12000));
+          }
+          const end=await Promise.all(['BTCUSDT','SOLUSDT'].map(s=>get('/status?symbol='+s)));
+          console.log('PILOT_INITIAL_RESULT '+JSON.stringify(end.map(x=>({symbol:x.symbol,control:x.control,frameAsOf:x.frameAsOf,coverage:x.coverage}))));
+          assert(end.every(x=>x.control.pilotId===pilot&&x.control.leaseCalls<=120));
+          JS
