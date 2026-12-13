@@ -1,0 +1,78 @@
+name: Chart-first actual depth-cache reuse (read-only)
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/chart-first-depth-reuse-hosted.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --prefix /tmp/ti-qa playwright --no-audit --no-fund
+      - name: Verify published cache reuse without exchange REST
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          import {createRequire} from 'node:module';
+          import {livePreviewResponse} from './edge/live-preview.mjs';
+          import {previewResponse} from './edge/preview-page.mjs';
+          const {chromium}=createRequire(import.meta.url)('/tmp/ti-qa/node_modules/playwright');
+          const host='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev',url=host+'/chart-live-preview/';
+          const sha=html=>createHash('sha256').update(html).digest('hex');
+          let r;for(let i=0;i<5;i++){r=await fetch(url,{signal:AbortSignal.timeout(8000)});if(r.headers.get('X-TI-Preview')==='live-rolling-reuse-test6')break;await new Promise(r=>setTimeout(r,5000))}
+          assert.equal(r.headers.get('X-TI-Preview'),'live-rolling-reuse-test6');
+          assert.equal(sha(await r.text()),sha(await livePreviewResponse(new Request(url)).text()));
+          const historical=await fetch(host+'/chart-preview/',{signal:AbortSignal.timeout(8000)});
+          assert.equal(sha(await historical.text()),sha(await previewResponse(new Request(host+'/chart-preview/')).text()));
+          console.log('DEPTH_REUSE_DEPLOYMENT_OK historical unchanged');
+          const b=await chromium.launch({channel:'chrome',headless:true,args:['--no-sandbox']});
+          try{
+            const p=await b.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
+            const packs=new Map(),reads=[],blocked=[],errors=[];let wsCount=0;
+            p.on('pageerror',e=>errors.push(e.message));p.on('websocket',s=>{if(s.url()==='wss://fapi.bitunix.com/public/')wsCount++});
+            await p.route('**/*',async r=>{
+              const u=new URL(r.request().url());
+              if(u.origin===host&&u.pathname!=='/kline'&&!u.pathname.startsWith('/history'))return r.continue();
+              const m=u.pathname.match(/\/market-(rolling|history|depth)\/(BTCUSDT|SOLUSDT)\.json$/);
+              if(u.origin==='https://raw.githubusercontent.com'&&m){
+                reads.push(m[2]+':'+m[1]);const resp=await r.fetch();
+                if(resp.ok())try{packs.set(m[2]+':'+m[1],await resp.json())}catch{}
+                return r.fulfill({response:resp});
+              }
+              blocked.push(u.href);return r.abort();
+            });
+            await p.goto(url+'?reuse=1',{waitUntil:'domcontentloaded'});
+            for(const s of ['SOLUSDT','BTCUSDT']){
+              if(s==='BTCUSDT')await p.locator('#market').selectOption(s);
+              await p.waitForFunction(s=>data.symbol===s&&Object.keys(data.frames).length===9&&$('liveContent').style.display!=='none',s);
+              await p.waitForFunction(s=>$('liveQuote').textContent.includes(s),s,{timeout:15000});
+              const roll=packs.get(s+':rolling'),legacy=packs.get(s+':history'),depth=packs.get(s+':depth');
+              const base=[roll,legacy].filter(Boolean).sort((a,b)=>b.asof-a.asof)[0];assert(base);
+              const result=[];
+              for(const t of ['1m','5m','1h','1w']){
+                await p.locator('#tabs button[data-tf="'+t+'"]').click();
+                const state=await p.evaluate(()=>{const f=data.frames[tf];return {t:tf,restEnd:(f.restEnd??f.end)+1,end:f.end+1,source:$('source').textContent,stale:!$('staleBanner').hidden,clock:!$('candleClock').hidden,status:$('liveStatus').textContent,n:f.n}});
+                if(t!=='1w'){
+                  const step={'1m':60000,'5m':300000,'1h':3600000}[t],d=depth?.frames?.[t],last=x=>Math.max(...x.data.map(z=>Number(z.time)))+step;
+                  const useDepth=!!(depth&&d&&depth.asof>base.asof&&last(d)>=last(base.frames[t]));
+                  assert.equal(state.restEnd,last(useDepth?d:base.frames[t]));
+                  if(useDepth)assert.match(state.source,/GitHub-Tiefencache/);
+                  else assert(!state.source.includes('GitHub-Tiefencache'));
+                  if(state.stale)assert(!state.clock);
+                  state.expectedSource=useDepth?'depth':'base';
+                  state.baseAsOf=base.asof;state.depthAsOf=depth?.asof??null;
+                }
+                result.push(state);
+              }
+              const requests=reads.filter(x=>x.startsWith(s+':'));assert(requests.length>=1&&requests.length<=3);
+              assert.equal(new Set(requests).size,requests.length);
+              console.log('DEPTH_REUSE_HOSTED '+JSON.stringify({symbol:s,requests,result}));
+            }
+            assert.equal(blocked.length,0,JSON.stringify(blocked));assert.equal(errors.length,0,JSON.stringify(errors));assert(wsCount>=2);
+            console.log('DEPTH_REUSE_HOSTED_OK '+JSON.stringify({reads,wsCount,exchangeRestRequests:0,errors:0}));
+          }finally{await b.close()}
+          JS
