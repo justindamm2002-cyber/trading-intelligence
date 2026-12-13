@@ -98,8 +98,8 @@ def main(root,out):
     # caller publishes both in one git commit only on successful process exit.
     out.mkdir(parents=True,exist_ok=True)
     for dest,p in pending:
-        # One candle per line keeps future git deltas reasonably compact.
-        data=json.dumps(p,separators=(',',':')).replace('},{','},\n{')+'\n'
+        # Stable, line-oriented JSON allows git delta compression without changing raw values.
+        data=json.dumps(p,separators=(',',':'),indent=0)+'\n'
         if dest.exists() and dest.read_text()==data:continue
         with tempfile.NamedTemporaryFile(mode='w',dir=out,delete=False) as f:
             f.write(data);tmp=f.name
