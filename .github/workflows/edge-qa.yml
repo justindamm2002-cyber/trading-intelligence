@@ -15,6 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: node edge/worker.test.mjs
       - name: Real Bitunix request from GitHub runner (not deployed Worker)
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';

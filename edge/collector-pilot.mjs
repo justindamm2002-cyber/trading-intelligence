@@ -34,6 +34,7 @@ export class PilotCollector{
  async alarm(){if(validEnv(this.env))await this.collector.run();else await this.collector.stop()}
  async fetch(request){const u=new URL(request.url);if(!validEnv(this.env))return reply({error:'disabled'},404);
   if(request.method==='GET'&&u.pathname==='/status'&&SYMBOLS.includes(u.searchParams.get('symbol')))return reply(await this.collector.status(u.searchParams.get('symbol')));
+  if(request.method==='GET'&&u.pathname==='/snapshot'&&SYMBOLS.includes(u.searchParams.get('symbol')))return reply(await this.collector.snapshot(u.searchParams.get('symbol')));
   // Internal stub only. Public Worker verifies identity before creating this request.
   if(request.method==='POST'&&u.pathname==='/start-once'&&Date.now()<DEADLINE){
    try{const p=await request.json();const started=await this.collector.seed(p,{id:PILOT_ID,deadline:DEADLINE});return reply({pilotId:PILOT_ID,started,alreadyUsed:!started})}
@@ -46,8 +47,8 @@ export async function pilotResponse(request,env,{fetcher=fetch,clock=Date.now,se
  const u=new URL(request.url);if(!u.pathname.startsWith('/collector-pilot/'))return null;
  if(u.hostname!==HOST||!validEnv(env))return reply({error:'not found'},404);
  if(request.method==='GET'&&u.pathname==='/collector-pilot/health'&&!u.search)return reply({schema:'ti-pilot-health-1',pilotId:PILOT_ID,deadline:DEADLINE,configured:true});
- if(request.method==='GET'&&u.pathname==='/collector-pilot/status'&&u.searchParams.getAll('symbol').length===1&&[...u.searchParams.keys()].every(k=>k==='symbol')&&SYMBOLS.includes(u.searchParams.get('symbol'))){
-  const stub=env.COLLECTOR.getByName('trading-collector-singleton');return stub.fetch('https://internal/status?symbol='+u.searchParams.get('symbol'));
+ if(request.method==='GET'&&['/collector-pilot/status','/collector-pilot/snapshot'].includes(u.pathname)&&u.searchParams.getAll('symbol').length===1&&[...u.searchParams.keys()].every(k=>k==='symbol')&&SYMBOLS.includes(u.searchParams.get('symbol'))){
+  const stub=env.COLLECTOR.getByName('trading-collector-singleton');return stub.fetch('https://internal/'+(u.pathname.endsWith('/snapshot')?'snapshot':'status')+'?symbol='+u.searchParams.get('symbol'));
  }
  if(request.method!=='POST'||u.pathname!=='/collector-pilot/start'||u.search||clock()>=DEADLINE)return reply({error:'not found'},404);
  const a=request.headers.get('Authorization')??'';if(!a.startsWith('Bearer ')||!await verifyIdentity(a.slice(7),fetcher,clock(),trustedKeys))return reply({error:'not authorized'},403);
