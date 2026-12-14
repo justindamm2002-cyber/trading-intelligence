@@ -1,0 +1,17 @@
+{
+  "baseline": "6ff058e4a3cca16c95e96868e9410ca19fa76558",
+  "candidate": "326882cf5b0870833d41a22b4798e034c2a630b4",
+  "syntax": 2,
+  "strictMockDom": {
+    "marketTimeframes": 18,
+    "additionalChecks": 19,
+    "reloadPreferences": true
+  },
+  "profileVolumeConservation": 18,
+  "previousEngineOutputsEqualExceptAddedProfileBins": 18,
+  "secondScriptIdenticalExceptAddedProfileBins": true,
+  "realMarketRequests": 0,
+  "actualBrowserRegression": "prepared, not executed",
+  "deployment": "not performed",
+  "actualIphone": "not performed"
+}

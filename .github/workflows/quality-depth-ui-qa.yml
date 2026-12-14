@@ -1,0 +1,21 @@
+name: Depth chart-first UI offline mobile and publication checks
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/quality-depth-ui-qa.yml','edge/quality-depth-ui.mjs','qa/test-depth-ui-unit.mjs','qa/test-depth-ui-browser.mjs','qa/test-depth-ui-route.mjs','qa/test-depth-ui-hosted.mjs']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - run: node qa/test-depth-ui-unit.mjs
+      - run: node qa/test-depth-ui-route.mjs
+      - run: node --test qa/test-session-depth.mjs qa/test-quality-raw.mjs qa/test-engine-quality-reference.mjs
+      - run: npm install --prefix /tmp/ti-session-browser playwright --no-audit --no-fund
+      - run: node qa/test-depth-ui-browser.mjs
+      - run: node qa/test-depth-ui-hosted.mjs

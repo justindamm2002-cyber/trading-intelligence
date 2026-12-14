@@ -1,5 +1,6 @@
 import {deepSeeds} from './session-deep-seed.mjs';
 import {depthHtml} from './quality-depth-preview.mjs';
+import {depthHtml as depthUiHtml} from './quality-depth-ui.mjs';
 import {qualityHtml} from './quality-preview.mjs';
 import {sessionSeeds} from './session-seed.mjs';
 // Isolated live candidate, uses existing public cache + direct WebSocket. Historical route untouched.
@@ -13,6 +14,6 @@ export function livePreviewResponse(request){
  if(u.pathname==='/chart-live-preview')return new Response(null,{status:302,headers:{...headers,Location:'/chart-live-preview/'}});
  const deepSeed=u.pathname.match(/^\/chart-live-preview\/deep-seed\/(BTCUSDT|SOLUSDT)\.json$/);if(deepSeed)return new Response(deepSeeds[deepSeed[1]],{headers:{...headers,'Content-Type':'application/json; charset=utf-8','X-TI-Preview':'session-deep-seed-v1'}});
  const seed=u.pathname.match(/^\/chart-live-preview\/seed\/(BTCUSDT|SOLUSDT)\.json$/);if(seed)return new Response(sessionSeeds[seed[1]],{headers:{...headers,'Content-Type':'application/json; charset=utf-8','X-TI-Preview':'session-archived-seed-v1'}});
- if(u.pathname==='/chart-live-preview/'){const session=u.searchParams.get('session')==='1',quality=session&&u.searchParams.get('quality')==='1',depth=quality&&u.searchParams.get('depth')==='1';return new Response(depth?depthHtml:quality?qualityHtml:session?sessionHtml:html,{headers:{...headers,...(depth?{'X-TI-Preview':'session-quality-v2-depth'}:quality?{'X-TI-Preview':'session-quality-v1-raw'}:session?{'X-TI-Preview':'session-on-demand-v3-seeded'}:{}),'Content-Type':'text/html; charset=utf-8'}});}
+ if(u.pathname==='/chart-live-preview/'){const session=u.searchParams.get('session')==='1',quality=session&&u.searchParams.get('quality')==='1',depth=quality&&u.searchParams.get('depth')==='1',ui=depth&&u.searchParams.get('ui')==='1';return new Response(ui?depthUiHtml:depth?depthHtml:quality?qualityHtml:session?sessionHtml:html,{headers:{...headers,...(ui?{'X-TI-Preview':'session-quality-v2-depth-ui'}:depth?{'X-TI-Preview':'session-quality-v2-depth'}:quality?{'X-TI-Preview':'session-quality-v1-raw'}:session?{'X-TI-Preview':'session-on-demand-v3-seeded'}:{}),'Content-Type':'text/html; charset=utf-8'}});}
  return new Response('Not found',{status:404,headers});
 }
