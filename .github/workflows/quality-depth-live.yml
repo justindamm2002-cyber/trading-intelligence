@@ -1,0 +1,15 @@
+name: Depth preview one bounded actual mobile startup
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/quality-depth-live.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --prefix /tmp/ti-session-browser playwright --no-audit --no-fund
+      - run: node qa/quality-depth-live.mjs
