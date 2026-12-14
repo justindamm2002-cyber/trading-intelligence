@@ -126,7 +126,7 @@ export class PersistentCollector{
 // Cloudflare class adapter, no deployment binding is committed.
 // SQLite transactions operate on ctx.storage, not the legacy transaction object.
 export function sqliteStorageAdapter(storage){
- return {transaction:fn=>storage.transaction(()=>fn(storage))};
+ return {transaction:fn=>storage.transaction(()=>fn(storage)),get:k=>storage.get(k),put:(k,v)=>storage.put(k,v),setAlarm:at=>storage.setAlarm(at),deleteAlarm:()=>storage.deleteAlarm()};
 }
 export class TradingCollectorCandidate{
  constructor(ctx,env){this.collector=new PersistentCollector(sqliteStorageAdapter(ctx.storage));this.env=env}
