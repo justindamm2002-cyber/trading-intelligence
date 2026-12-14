@@ -1,9 +1,5 @@
 name: Bitunix public history cache
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/bitunix-history-cache.yml'
   workflow_dispatch:
   schedule:
     - cron: '2,7,12,17,22,27,32,37,42,47,52,57 * * * *'
@@ -20,37 +16,23 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: market-data
-      - name: Fetch and validate Bitunix public candles
-        shell: bash
+      - name: Load collector code from this workflow revision
         run: |
-          python - <<'PY'
-          import urllib.request, urllib.parse, json, time, math, pathlib
-          base='https://fapi.bitunix.com/api/v1/futures/market/kline'
-          frames={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000}
-          now=int(time.time()*1000)
-          out=pathlib.Path('market-history'); out.mkdir(exist_ok=True)
-          for symbol in ('SOLUSDT','BTCUSDT'):
-              pack={'schema':'ti-history-cache-1','venue':'bitunix-futures-last','symbol':symbol,'asof':now,'frames':{},'boundsIssues':{}}
-              for tf,step in frames.items():
-                  end=now//step*step
-                  q=urllib.parse.urlencode(dict(symbol=symbol,interval=tf,limit=200,type='LAST_PRICE'))
-                  req=urllib.request.Request(base+'?'+q,headers={'User-Agent':'Trading-Intelligence-Public-History'})
-                  with urllib.request.urlopen(req,timeout=10) as r: p=json.load(r)
-                  assert p.get('code')==0 and isinstance(p.get('data'),list)
-                  rows=sorted([x for x in p['data'] if int(x['time'])+step<=now],key=lambda x:int(x['time']))
-                  assert len(rows)>=180 and 0<=now-int(rows[-1]['time'])-step<=step+10000, (symbol,tf,len(rows),rows[-1]['time'],now)
-                  assert all(int(b['time'])-int(a['time'])==step for a,b in zip(rows,rows[1:]))
-                  issues=0
-                  for x in rows:
-                      o,h,l,c,v=map(float,(x['open'],x['high'],x['low'],x['close'],x['baseVol']))
-                      if not (all(map(math.isfinite,(o,h,l,c,v))) and min(o,h,l,c)>0 and h>=l and v>=0): raise ValueError(f'Invalid OHLCV {symbol} {tf} {x}')
-                      if l>min(o,c) or h<max(o,c): issues+=1
-                  pack['boundsIssues'][tf]=issues
-                  pack['frames'][tf]={'code':0,'data':rows}
-                  print(symbol,tf,len(rows),rows[-1]['time'],'OHLC bounds issues',issues,flush=True)
-              (out/(symbol+'.json')).write_text(json.dumps(pack,separators=(',',':'))+'\n')
-          PY
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          mkdir -p /tmp/ti-collector
+          for f in legacy-collect.py collector-capture.py collector-bundle.py collector-v2.py; do
+            git show "FETCH_HEAD:qa/$f" > "/tmp/ti-collector/$f"
+          done
+      - name: Collect existing public candle pages with bounded pacing
+        id: collect
+        run: python3 /tmp/ti-collector/legacy-collect.py . /tmp/ti-captures.json "$GITHUB_OUTPUT"
+      - name: Preserve valid partial captures (no additional market requests)
+        run: |
+          now="$(python3 -c 'import time; print(int(time.time()*1000))')"
+          python3 /tmp/ti-collector/collector-capture.py . /tmp/ti-captures.json "$now"
+          if [ -f market-collection/state.json ]; then git add market-collection/state.json; fi
       - name: Validate website scripts and actual history calculations
+        if: steps.collect.outputs.complete == 'true'
         shell: bash
         run: |
           git fetch --depth=1 origin main
@@ -144,6 +126,7 @@ jobs:
 
           JS
       - name: Build bounded rolling history from collected data (no exchange requests)
+        if: steps.collect.outputs.complete == 'true'
         run: |
           temp="$(mktemp -d)"
           if [ -d market-rolling ]; then cp -a market-rolling/. "$temp/"; fi
@@ -159,6 +142,10 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add market-history/SOLUSDT.json market-history/BTCUSDT.json
-          git diff --cached --quiet || git commit -m "Refresh public Bitunix history"
+          if [ "${{ steps.collect.outputs.complete }}" = true ]; then git add market-history/SOLUSDT.json market-history/BTCUSDT.json; fi
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Refresh validated Bitunix history captures"
           git push origin HEAD:market-data
+      - name: Mark incomplete collection after preserving successful pages
+        if: steps.collect.outputs.complete != 'true'
+        run: exit 1
