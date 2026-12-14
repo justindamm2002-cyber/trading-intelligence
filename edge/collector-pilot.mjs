@@ -10,17 +10,21 @@ const SEED_REF='87c58295121cff120c448c2e97904b89cfa78fd8';
 export const PILOT_ID='ti-20261214-pilot-1', DEADLINE=Date.parse('2026-12-14T00:30:00Z');
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow'};
 const reply=(body,status=200)=>Response.json(body,{status,headers});
-const bytes=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),x=>x.charCodeAt(0));
+// Public signing key verified against GitHub's HTTPS JWKS by the diagnostic runner and official endpoint.
+ // Short one-shot pilot only; rotation fails closed. Never accept a key from the token or request.
+const PILOT_KEYS=[{"kty":"RSA","alg":"RS256","use":"sig","kid":"38826b17-6a30-5f9b-b169-8beb8202f723","n":"5Manmy-zwsk3wEftXNdKFZec4rSWENW4jTGevlvAcU9z3bgLBogQVvqYLtu9baVm2B3rfe5onadobq8po5UakJ0YsTiiEfXWdST7YI2Sdkvv-hOYMcZKYZ4dFvuSO1vQ2DgEkw_OZNiYI1S518MWEcNxnPU5u67zkawAGsLlmXNbOylgVfBRJrG8gj6scr-sBs4LaCa3kg5IuaCHe1pB-nSYHovGV_z0egE83C098FfwO1dNZBWeo4Obhb5Z-ZYFLJcZfngMY0zJnCVNmpHQWOgxfGikh3cwi4MYrFrbB4NTlxbrQ3bL-rGKR5X318veyDlo8Dyz2KWMobT4wB9U1Q","e":"AQAB"}];
+const bytes=s=>{const b=s.replace(/-/g,'+').replace(/_/g,'/');return Uint8Array.from(atob(b+'='.repeat((4-b.length%4)%4)),x=>x.charCodeAt(0))};
 const json=s=>JSON.parse(new TextDecoder().decode(bytes(s)));
-export async function verifyIdentity(token,fetcher=fetch,now=Date.now()){
+export async function verifyIdentity(token,fetcher=fetch,now=Date.now(),trustedKeys=null){
  try{
   if(typeof token!=='string'||token.length>16000||!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token))return false;
   const [h,p,s]=token.split('.'),head=json(h),c=json(p),sec=Math.floor(now/1000);
   if(head.alg!=='RS256'||typeof head.kid!=='string'||head.kid.length>200||c.iss!==ISS||c.aud!==AUD||c.repository!==REPO||String(c.repository_id)!=='1494881260'||String(c.repository_owner_id)!=='368514105'||c.ref!==REF||c.workflow_ref!==WF||c.event_name!=='push'||c.runner_environment!=='github-hosted'||!Number.isInteger(c.exp)||!Number.isInteger(c.iat)||!Number.isInteger(c.nbf)||c.exp<=sec||c.nbf>sec+30||c.iat>sec+30||sec-c.iat>600||c.exp-c.iat>600)return false;
-  const r=await fetcher(ISS+'/.well-known/jwks',{redirect:'error',signal:AbortSignal.timeout(6000)});
-  if(!r.ok)return false;const text=await r.text();if(text.length>100000)return false;
-  const jwk=JSON.parse(text).keys?.find(k=>k.kid===head.kid&&k.kty==='RSA'&&(!k.alg||k.alg==='RS256')&&(!k.use||k.use==='sig'));
-  if(!jwk)return false;const key=await crypto.subtle.importKey('jwk',jwk,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
+  let keys=trustedKeys;
+  if(!keys){const r=await fetcher(ISS+'/.well-known/jwks',{redirect:'error',signal:AbortSignal.timeout(6000)});
+  if(!r.ok)return false;const text=await r.text();if(text.length>100000)return false;keys=JSON.parse(text).keys}
+  const jwk=keys?.find(k=>k.kid===head.kid&&k.kty==='RSA'&&(!k.alg||k.alg==='RS256')&&(!k.use||k.use==='sig'));
+  if(!jwk)return false;const key=await crypto.subtle.importKey('jwk',{kty:jwk.kty,n:jwk.n,e:jwk.e,alg:'RS256',ext:true},{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
   return await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,bytes(s),new TextEncoder().encode(h+'.'+p));
  }catch{return false}
 }
@@ -38,7 +42,7 @@ export class PilotCollector{
   return reply({error:'not found'},404)
  }
 }
-export async function pilotResponse(request,env,{fetcher=fetch,clock=Date.now,seedReader=previewResponse}={}){
+export async function pilotResponse(request,env,{fetcher=fetch,clock=Date.now,seedReader=previewResponse,trustedKeys=PILOT_KEYS}={}){
  const u=new URL(request.url);if(!u.pathname.startsWith('/collector-pilot/'))return null;
  if(u.hostname!==HOST||!validEnv(env))return reply({error:'not found'},404);
  if(request.method==='GET'&&u.pathname==='/collector-pilot/health'&&!u.search)return reply({schema:'ti-pilot-health-1',pilotId:PILOT_ID,deadline:DEADLINE,configured:true});
@@ -46,7 +50,7 @@ export async function pilotResponse(request,env,{fetcher=fetch,clock=Date.now,se
   const stub=env.COLLECTOR.getByName('trading-collector-singleton');return stub.fetch('https://internal/status?symbol='+u.searchParams.get('symbol'));
  }
  if(request.method!=='POST'||u.pathname!=='/collector-pilot/start'||u.search||clock()>=DEADLINE)return reply({error:'not found'},404);
- const a=request.headers.get('Authorization')??'';if(!a.startsWith('Bearer ')||!await verifyIdentity(a.slice(7),fetcher,clock()))return reply({error:'not authorized'},403);
+ const a=request.headers.get('Authorization')??'';if(!a.startsWith('Bearer ')||!await verifyIdentity(a.slice(7),fetcher,clock(),trustedKeys))return reply({error:'not authorized'},403);
  // Replays cannot rearm; fixed immutable original input, never a caller-provided seed.
  const stub=env.COLLECTOR.getByName('trading-collector-singleton');
  const status=await stub.fetch('https://internal/status?symbol=BTCUSDT');if(!status.ok)return reply({error:'storage unavailable'},503);
