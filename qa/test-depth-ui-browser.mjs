@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';import {createRequire} from 'node:module
 const require=createRequire(import.meta.url);const {chromium}=require(process.env.TI_PLAYWRIGHT_PATH||'/tmp/ti-session-browser/node_modules/playwright');
 const host='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev',url=host+'/chart-live-preview/?session=1&quality=1&depth=1&ui=1',T=Date.UTC(2026,11,14,16,25,5);
 const r=livePreviewResponse(new Request(url));assert.equal(r.headers.get('X-TI-Preview'),'session-quality-v2-depth-ui');
-const original=await r.text(),html=original.replace("createSessionHistory({storage:sessionStorageRef,endpoint:location.origin+'/kline'})","createSessionHistory({storage:sessionStorageRef,endpoint:location.origin+'/kline',spacing:5})");assert.notEqual(original,html);
+const original=await r.text(),html=original.replace("createSessionHistory({storage:sessionStorageRef,endpoint:location.origin+'/kline'})","createSessionHistory({storage:sessionStorageRef,endpoint:location.origin+'/kline',spacing:5})").replace('sessionMode?15000:60000','sessionMode?2000:60000');assert.notEqual(original,html);
 const step={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000,'1w':604800000},frames=['1m','3m','5m','10m','15m','1h','4h','1d','1w'];
 const archive=Object.fromEntries(Object.entries(deepSeeds).map(([s,j])=>[s,JSON.parse(j)])),maps=Object.fromEntries(Object.entries(archive).map(([s,p])=>[s,Object.fromEntries(Object.entries(p.frames).map(([t,f])=>[t,new Map(f.data.map(x=>[+x.time,x]))]))]));
 const b=await chromium.launch({channel:'chrome',headless:true,args:['--no-sandbox']});
