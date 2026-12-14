@@ -1,0 +1,59 @@
+name: Chart-first persistent cache hosted verification (read-only)
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/chart-first-persistent-hosted.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --prefix /tmp/ti-qa playwright --no-audit --no-fund
+      - name: Verify stored actual candles and chart provenance
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          import {createRequire} from 'node:module';
+          import {livePreviewResponse} from './edge/live-preview.mjs';
+          import {previewResponse} from './edge/preview-page.mjs';
+          import {rowsOf,STEPS} from './qa/persistent-collector.mjs';
+          const {chromium}=createRequire(import.meta.url)('/tmp/ti-qa/node_modules/playwright');
+          const host='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev',url=host+'/chart-live-preview/';
+          const sha=html=>createHash('sha256').update(html).digest('hex');
+          const r=await fetch(url);assert.equal(r.headers.get('X-TI-Preview'),'live-persistent-read-test8');assert.equal(sha(await r.text()),sha(await livePreviewResponse(new Request(url)).text()));
+          const historical=await fetch(host+'/chart-preview/');assert.equal(sha(await historical.text()),sha(await previewResponse(new Request(host+'/chart-preview/')).text()));
+          const b=await chromium.launch({channel:'chrome',headless:true,args:['--no-sandbox']});
+          try{
+            const p=await b.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
+            const errors=[],blocked=[],packs=new Map(),reads=[];
+            p.on('pageerror',e=>errors.push(e.message));
+            await p.route('**/*',async r=>{
+              const u=new URL(r.request().url());
+              if(u.origin===host&&u.pathname==='/collector-pilot/snapshot'){
+                assert.equal(r.request().method(),'GET');const s=u.searchParams.get('symbol');const resp=await r.fetch();assert(resp.ok());packs.set(s,await resp.json());reads.push(s);return r.fulfill({response:resp});
+              }
+              if(u.origin===host&&!u.pathname.startsWith('/collector-pilot/')&&u.pathname!=='/kline'&&!u.pathname.startsWith('/history'))return r.continue();
+              if(u.origin==='https://raw.githubusercontent.com'&&/\/market-(rolling|history|depth)\/(BTCUSDT|SOLUSDT)\.json$/.test(u.pathname))return r.continue();
+              blocked.push(u.href);return r.abort();
+            });
+            await p.goto(url+'?collector=1',{waitUntil:'domcontentloaded'});
+            for(const s of ['SOLUSDT','BTCUSDT']){
+              if(s==='BTCUSDT')await p.locator('#market').selectOption(s);
+              await p.waitForFunction(s=>data.symbol===s&&Object.keys(data.frames).length===9&&$('liveContent').style.display!=='none',s);
+              assert(packs.has(s));const pack=packs.get(s);assert.equal(pack.schema,'ti-persistent-collector-1');assert.equal(pack.symbol,s);assert.equal(Object.keys(pack.frames).length,7);
+              assert.equal(pack.control.leaseCalls,3);assert.equal(pack.control.leaseUntil,0);
+              for(const [t,f] of Object.entries(pack.frames)){const rows=rowsOf(f,t,pack.frameAsOf[t],5000);assert.equal(+rows.at(-1).time+STEPS[t],pack.coverage[t].closedThrough)}
+              await p.locator('#tabs button[data-tf="1m"]').click();
+              const a=await p.evaluate(()=>({symbol:data.symbol,n:data.frames['1m'].n,restEnd:(data.frames['1m'].restEnd??data.frames['1m'].end)+1,source:$('source').textContent,stale:!$('staleBanner').hidden,clock:!$('candleClock').hidden}));
+              assert(a.restEnd>=pack.coverage['1m'].closedThrough);
+              if(a.restEnd===pack.coverage['1m'].closedThrough)assert.match(a.source,/Persistenter Cloudflare-Cache|GitHub/);
+              console.log('PERSISTENT_HOSTED '+JSON.stringify({...a,storedCount:pack.coverage['1m'].n,storedEnd:pack.coverage['1m'].closedThrough,stamp:pack.frameAsOf['1m'],control:pack.control}));
+            }
+            assert.deepEqual(reads,['SOLUSDT','BTCUSDT']);assert.equal(blocked.length,0,JSON.stringify(blocked));assert.equal(errors.length,0,JSON.stringify(errors));
+            console.log('PERSISTENT_HOSTED_OK no exchange REST or rearm, historic chart unchanged');
+          }finally{await b.close()}
+          JS
