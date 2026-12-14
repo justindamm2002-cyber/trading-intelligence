@@ -1,0 +1,14 @@
+name: Depth UI final static publication verification
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/quality-depth-ui-publication-final.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - run: node qa/test-depth-ui-hosted.mjs
