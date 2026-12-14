@@ -1,0 +1,23 @@
+name: Session seeded preview read-only publication
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/session-seed-hosted.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';import {createHash} from 'node:crypto';import {livePreviewResponse} from './edge/live-preview.mjs';
+          const host='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev',url=host+'/chart-live-preview/?session=1',sha=s=>createHash('sha256').update(s).digest('hex');
+          const expected=sha(await livePreviewResponse(new Request(url)).text());let version,actual;
+          for(let i=0;i<5;i++){const r=await fetch(url,{signal:AbortSignal.timeout(10000),cache:'no-store',redirect:'error'});version=r.headers.get('X-TI-Preview');actual=sha(await r.text());console.log('SESSION_SEED_HOSTED',JSON.stringify({attempt:i+1,http:r.status,version,actual,expected}));if(r.ok&&version==='session-on-demand-v3-seeded'&&actual===expected)break;if(i<4)await new Promise(r=>setTimeout(r,15000))}
+          assert.equal(version,'session-on-demand-v3-seeded');assert.equal(actual,expected);
+          for(const s of ['BTCUSDT','SOLUSDT']){const u=host+'/chart-live-preview/seed/'+s+'.json';const r=await fetch(u,{signal:AbortSignal.timeout(10000),cache:'no-store',redirect:'error'});assert.equal(r.status,200);const txt=await r.text();assert.equal(sha(txt),sha(await livePreviewResponse(new Request(u)).text()));const p=JSON.parse(txt);console.log('SESSION_ARCHIVED_SEED_HOSTED',JSON.stringify({symbol:s,asof:new Date(p.asof).toISOString(),frames:Object.fromEntries(Object.entries(p.frames).map(([t,f])=>[t,f.data.length]))}));}
+          console.log('SESSION_SEED_PUBLICATION_OK; zero exchange requests');
+          JS
