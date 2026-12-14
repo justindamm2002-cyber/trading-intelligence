@@ -1,0 +1,14 @@
+name: Depth preview read-only publication
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/quality-depth-hosted.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: node qa/quality-depth-hosted.mjs
