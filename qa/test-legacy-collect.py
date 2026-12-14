@@ -29,4 +29,22 @@ class Tests(unittest.TestCase):
     def test_empty_last(self):self.run_case(12)
     def test_empty_first(self):self.run_case(1)
     def test_midcycle(self):self.run_case(4)
+    def test_persistent_rate_limit_even_without_success(self):
+        spec=importlib.util.spec_from_file_location('capture',ROOT/'qa/collector-capture.py')
+        cap=importlib.util.module_from_spec(spec);spec.loader.exec_module(cap)
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td);(root/'market-rolling').mkdir()
+            for s,p in BASE.items():(root/'market-rolling'/f'{s}.json').write_text(json.dumps(p))
+            calls=[]
+            def limited(s,t):calls.append((s,t));raise m.c.UpstreamLimited('429',1200000)
+            p=root/'capture.json'
+            self.assertFalse(m.collect(root,p,limited,lambda:NOW,lambda n:None))
+            cap.main(root,p,NOW)
+            saved=cap.b.read(root/'market-collection'/'state.json',NOW)
+            self.assertEqual(saved['control']['retryAt'],NOW+1200000)
+            self.assertEqual(saved['lastCycle']['requests'],1)
+            self.assertFalse(m.collect(root,p,limited,lambda:NOW+60000,lambda n:None))
+            cap.main(root,p,NOW+60000)
+            self.assertEqual(len(calls),1)
+            self.assertEqual(cap.b.read(root/'market-collection'/'state.json',NOW+60000),saved)
 if __name__=='__main__':unittest.main(verbosity=2)

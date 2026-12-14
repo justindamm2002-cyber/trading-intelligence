@@ -5,7 +5,7 @@ Distinct per-frame schema. Legacy packs are untouched. One atomic bundle for bot
 import json,pathlib,sys,importlib.util,os,tempfile
 spec=importlib.util.spec_from_file_location('bundle',pathlib.Path(__file__).with_name('collector-bundle.py'))
 b=importlib.util.module_from_spec(spec);spec.loader.exec_module(b);c=b.c
-def build(prior,captures,now,previous=None):
+def build(prior,captures,now,previous=None,report=None):
     if previous is not None:b.validate(previous,now)
     state={s:c.read_prior(prior[s],s,now) for s in c.SYMBOLS}
     if previous:
@@ -29,15 +29,18 @@ def build(prior,captures,now,previous=None):
     for s,frames in state.items():
         stamps={t:v[0] for t,v in frames.items()}
         packs[s]={'schema':c.SCHEMA,'venue':c.VENUE,'symbol':s,'asof':max(stamps.values()),'frameAsOf':stamps,'frames':{t:{'code':0,'data':v[1]} for t,v in frames.items()},'boundsIssues':{t:sum(c.num(x['low'])>min(c.num(x['open']),c.num(x['close'])) or c.num(x['high'])<max(c.num(x['open']),c.num(x['close'])) for x in v[1]) for t,v in frames.items()}}
-    result={'schema':b.SCHEMA,'writtenAt':now,'markets':packs,'control':{'failureStreak':0,'retryAt':0},'lastCycle':{'complete':len(seen)==12,'requests':len(seen),'accepted':accepted,'failure':None if len(seen)==12 else {'message':'incomplete legacy collection'}}}
+    report=report or {'control':previous['control'] if previous else {'failureStreak':0,'retryAt':0},'attempts':len(seen),'blockedByCooldown':False,'failure':None if len(seen)==12 else 'incomplete legacy collection'}
+    if not len(seen)<=c.integer(report['attempts'])<=12 or report['blockedByCooldown'] and report['attempts']:raise ValueError('invalid report')
+    result={'schema':b.SCHEMA,'writtenAt':now,'markets':packs,'control':report['control'],'lastCycle':{'complete':len(seen)==12 and not report['failure'] and not report['blockedByCooldown'],'requests':report['attempts'],'accepted':accepted,'failure':report['failure'],'blockedByCooldown':report['blockedByCooldown']}}
     return b.validate(result,now)
 def main(root,capture_path,now):
     path=root/'market-collection'/'state.json'
     prior={s:json.loads((root/'market-rolling'/f'{s}.json').read_text()) for s in c.SYMBOLS}
     previous=b.read(path,now) if path.exists() else None
     captures=json.loads(capture_path.read_text())
-    if not captures:return
-    result=build(prior,captures,now,previous)
+    report=json.loads(capture_path.with_suffix('.report.json').read_text())
+    if report['blockedByCooldown']:return
+    result=build(prior,captures,now,previous,report)
     path.parent.mkdir(parents=True,exist_ok=True)
     tmp=None
     try:
