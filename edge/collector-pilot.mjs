@@ -2,14 +2,14 @@
 // Start uses a signed GitHub Actions identity, not a shared password or public start button.
 import {PersistentCollector,sqliteStorageAdapter,SYMBOLS} from '../qa/persistent-collector.mjs';
 import {previewResponse} from './preview-page.mjs';
-import {WsPilot} from '../qa/ws-pilot.mjs';
+import {WsPilot,EXTENDED_LEASE,EXTENDED_CONNECTIONS} from '../qa/ws-pilot.mjs';
 export const HOST='chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev';
 const REPO='justindamm2002-cyber/trading-intelligence',REF='refs/heads/chart-first-worker-integration';
 export const AUD='https://'+HOST+'/collector-pilot/start';
 const ISS='https://token.actions.githubusercontent.com',WF=REPO+'/.github/workflows/chart-first-pilot-start.yml@'+REF;
 const SEED_REF='87c58295121cff120c448c2e97904b89cfa78fd8';
 export const PILOT_ID='ti-20261214-pilot-1', DEADLINE=Date.parse('2026-12-14T00:30:00Z');
-export const WS_AUD='https://'+HOST+'/collector-pilot/ws-start',WS_ID='ti-20261214-ws-2',WS_DEADLINE=Date.parse('2026-12-14T10:00:00Z');
+export const WS_AUD='https://'+HOST+'/collector-pilot/ws-start',WS_ID='ti-20261214-ws-3',WS_DEADLINE=Date.parse('2026-12-14T11:00:00Z');
 const WS_WF=REPO+'/.github/workflows/chart-first-ws-start.yml@'+REF;
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow'};
 const reply=(body,status=200)=>Response.json(body,{status,headers});
@@ -40,7 +40,7 @@ export class PilotCollector{
   if(request.method==='GET'&&u.pathname==='/status'&&SYMBOLS.includes(u.searchParams.get('symbol')))return reply(await this.collector.status(u.searchParams.get('symbol')));
   if(request.method==='GET'&&u.pathname==='/snapshot'&&SYMBOLS.includes(u.searchParams.get('symbol')))return reply(await this.collector.snapshot(u.searchParams.get('symbol')));
   if(request.method==='GET'&&u.pathname==='/ws-status')return reply(await (await this.getWs()).status());
-  if(request.method==='POST'&&u.pathname==='/ws-start-once'&&Date.now()<WS_DEADLINE){const rest=await this.storage.get('control');if(!rest?.pilotId||rest.leaseUntil>Date.now()||rest.pending||rest.retryAt>Date.now())return reply({error:'REST pilot not stopped or cooldown active'},409);const p=await this.getWs();const started=await p.start(WS_ID,'ti-20261214-ws-1');return reply({pilotId:WS_ID,started,alreadyUsed:!started})}
+  if(request.method==='POST'&&u.pathname==='/ws-start-once'&&Date.now()<WS_DEADLINE){const rest=await this.storage.get('control');if(!rest?.pilotId||rest.leaseUntil>Date.now()||rest.pending||rest.retryAt>Date.now())return reply({error:'REST pilot not stopped or cooldown active'},409);const p=await this.getWs();const started=await p.start(WS_ID,'ti-20261214-ws-2',{duration:EXTENDED_LEASE,connections:EXTENDED_CONNECTIONS});return reply({pilotId:WS_ID,started,alreadyUsed:!started})}
   // Internal stub only. Public Worker verifies identity before creating this request.
   if(request.method==='POST'&&u.pathname==='/start-once'&&Date.now()<DEADLINE){
    try{const p=await request.json();const started=await this.collector.seed(p,{id:PILOT_ID,deadline:DEADLINE});return reply({pilotId:PILOT_ID,started,alreadyUsed:!started})}
