@@ -2,7 +2,7 @@ name: Chart-first WS observations and aggregation (offline)
 on:
   push:
     branches: [chart-first-worker-integration]
-    paths: ['qa/ws-runtime-worker.mjs','qa/test-ws-runtime.mjs','qa/ws-pilot.mjs','qa/test-ws-pilot.mjs','qa/ws-observation.mjs','qa/test-ws-observation.mjs','.github/workflows/chart-first-ws-observation.yml']
+    paths: ['qa/persistent-collector.mjs','qa/ws-runtime-worker.mjs','qa/test-ws-runtime.mjs','qa/ws-pilot.mjs','qa/test-ws-pilot.mjs','qa/ws-observation.mjs','qa/test-ws-observation.mjs','.github/workflows/chart-first-ws-observation.yml']
 permissions:
   contents: read
 jobs:
