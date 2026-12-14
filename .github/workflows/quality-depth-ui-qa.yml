@@ -14,6 +14,7 @@ jobs:
         with:
           fetch-depth: 4
       - run: node qa/test-depth-ui-unit.mjs
+      - run: node --test qa/test-depth-ui-freshness.mjs
       - name: Fetch exact unchanged-route reference
         run: git fetch --no-tags --depth=1 origin 6ff058e4a3cca16c95e96868e9410ca19fa76558
       - run: node qa/test-depth-ui-route.mjs

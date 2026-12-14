@@ -1,0 +1,35 @@
+{
+  "scope": "archived native Bitunix deep-seed; no new market requests",
+  "baseline": "5d0ff6f7690dfe8763fa3a098b5c458dae71cd75",
+  "rows": 9124,
+  "boundsIssues": 257,
+  "openOutside": 257,
+  "closeOutside": 0,
+  "previousContiguousAvailable": 256,
+  "openEqualsPreviousClose": 256,
+  "byMarket": {
+    "BTCUSDT": {
+      "rows": 4662,
+      "boundsIssues": 117
+    },
+    "SOLUSDT": {
+      "rows": 4462,
+      "boundsIssues": 140
+    }
+  },
+  "interpretation": "consistent with carried-forward open; not confirmed provider semantics; preserve raw values and quality warning",
+  "aggregation": {
+    "BTCUSDT": {
+      "pairs": 978,
+      "highLowEqual": 978,
+      "openCloseEqual": 978,
+      "volumeEqual": 972
+    },
+    "SOLUSDT": {
+      "pairs": 944,
+      "highLowEqual": 943,
+      "openCloseEqual": 944,
+      "volumeEqual": 941
+    }
+  }
+}

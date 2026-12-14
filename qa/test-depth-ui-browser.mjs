@@ -11,7 +11,7 @@ try {
  await p.clock.install({time:new Date(T)});
  const errors=[],unexpected=[],calls=[],sub=[],seedReads=[];let reject=false;
  p.on('pageerror',e=>errors.push(e.message));
- await p.routeWebSocket('wss://fapi.bitunix.com/public/',ws=>ws.onMessage(m=>{const x=JSON.parse(m);if(x.op==='subscribe'){const s=x.args[0].symbol;sub.push(s);void p.evaluate(()=>Date.now()).then(now=>{try{ws.send(JSON.stringify({symbol:s,ch:'market_kline_1min',ts:now,data:{o:s==='BTCUSDT'?'47000':'57',h:s==='BTCUSDT'?'47001':'57.01',l:s==='BTCUSDT'?'46999':'56.99',c:s==='BTCUSDT'?'47000':'57',v:'100'}}));ws.send(JSON.stringify({ch:'trade',symbol:s,data:[{t:new Date(now).toISOString(),p:s==='BTCUSDT'?'47000':'57',v:'1',s:'buy'}]}))}catch{}})}}));
+ await p.routeWebSocket('wss://fapi.bitunix.com/public/',ws=>ws.onMessage(m=>{const x=JSON.parse(m);if(x.op==='subscribe'){const s=x.args[0].symbol;sub.push(s);void p.evaluate(()=>Date.now()).then(now=>{try{ws.send(JSON.stringify({symbol:s,ch:'market_kline_1min',ts:now,data:{o:s==='BTCUSDT'?'47000':'57',h:s==='BTCUSDT'?'47001':'57.01',l:s==='BTCUSDT'?'46999':'56.99',c:s==='BTCUSDT'?'47000':'57',b:'100'}}));ws.send(JSON.stringify({ch:'trade',symbol:s,data:[{t:new Date(now).toISOString(),p:s==='BTCUSDT'?'47000':'57',v:'1',s:'buy'}]}))}catch{}})}}));
  await p.route('**/*',async r=>{const u=new URL(r.request().url());if(u.origin!==host){unexpected.push(u.href);return r.abort()}
   if(u.pathname==='/chart-live-preview/')return r.fulfill({status:200,contentType:'text/html',body:html});
   if(u.pathname.startsWith('/chart-live-preview/deep-seed/')||u.pathname.startsWith('/chart-live-preview/seed/')){seedReads.push(u.pathname);const res=livePreviewResponse(new Request(u.href));return r.fulfill({status:res.status,contentType:res.headers.get('Content-Type'),body:await res.text()})}
@@ -38,6 +38,7 @@ try {
  await p.locator('#focus').click();assert.equal(await p.evaluate(()=>flags.ema200),false);
  await p.locator('#detail').click();assert.equal(await p.evaluate(()=>flags.ema200),false);
  await p.evaluate(()=>{const f=data.frames[tf];data.analysisHistorical=true;draw(f,context(f));if(!$('chartViewNotice').textContent.includes('Keine Live-Signale'))throw Error('missing historical notice');data.analysisHistorical=false;draw(f,context(f))});
+ await p.locator('#tabs button[data-tf="15m"]').click();await p.evaluate(()=>{paintCandleClock();if($('candleClock').hidden)throw Error('15m clock hidden');});
  await p.locator('#left').click();assert(await p.evaluate(()=>offset>0&&!$('chartViewNotice').hidden&&!$('chart').innerHTML.includes('data-profile-bin')));
  await p.locator('#reset').click();assert.equal(await p.evaluate(()=>offset),0);
  await p.locator('#navChart').click();assert(await p.locator('#chart').isVisible());
