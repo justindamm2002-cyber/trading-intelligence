@@ -1,17 +1,34 @@
 {
   "baseline": "6ff058e4a3cca16c95e96868e9410ca19fa76558",
-  "candidate": "326882cf5b0870833d41a22b4798e034c2a630b4",
-  "syntax": 2,
-  "strictMockDom": {
+  "firstUi": "1edf5169c0dacfe0e1d9fbfc66d0536a3da48c45",
+  "firstBrowser": {
+    "run": 49353066137,
+    "job": 151879327698,
+    "passed": true,
     "marketTimeframes": 18,
-    "additionalChecks": 19,
-    "reloadPreferences": true
+    "fixtureRest": 11,
+    "warmReloadRequests": 0,
+    "realMarketRequests": 0,
+    "errors": [],
+    "unexpected": [],
+    "unchangedRoutes": 8
   },
-  "profileVolumeConservation": 18,
-  "previousEngineOutputsEqualExceptAddedProfileBins": 18,
-  "secondScriptIdenticalExceptAddedProfileBins": true,
-  "realMarketRequests": 0,
-  "actualBrowserRegression": "prepared, not executed",
-  "deployment": "not performed",
-  "actualIphone": "not performed"
+  "firstPublication": {
+    "initialCheck": "failed during Cloudflare build, old header until 17:53:40Z",
+    "verifiedRun": 49354017264,
+    "verifiedJob": 151882762990,
+    "staticHtmlOnly": true
+  },
+  "screenshotReview": "first UI placed RSI/MACD below initial mobile view; compact revision adds explicit fit assertion",
+  "compactCandidate": "4ef3c029c13d548bcf19a4696cac4123056c91f6",
+  "compactUnit": {
+    "syntax": 2,
+    "profiles": 18,
+    "views": 18,
+    "additionalChecks": 19,
+    "reloaded": true
+  },
+  "compactBrowser": "pending",
+  "iphone": "pending",
+  "realMarketParity": "pending"
 }
