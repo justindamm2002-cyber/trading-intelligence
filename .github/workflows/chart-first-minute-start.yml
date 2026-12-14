@@ -1,0 +1,73 @@
+name: Chart-first paced confirmed-minute pilot (once)
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/chart-first-minute-start.yml']
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: ti-minute-pilot-20261214
+  cancel-in-progress: false
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Authenticate and start once from actual published history
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {verifyIdentity,MINUTE_AUD,MINUTE_ID} from './edge/collector-pilot.mjs';
+          const root='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev/collector-pilot';
+          const read=async p=>{const r=await fetch(root+p,{signal:AbortSignal.timeout(10000),redirect:'error'});assert.equal(r.status,200);return r.json()};
+          const health=await read('/minute-health');assert.equal(health.pilotId,MINUTE_ID);assert(health.configured&&Date.now()<health.deadline);
+          const ws=await read('/ws-status');assert.equal(ws.control.id,'ti-20261214-ws-3');assert.equal(ws.control.active,false);
+          const before=await read('/status?symbol=BTCUSDT');assert.equal(before.control.active,false);assert.equal(before.control.minuteRepairId,null);assert(before.control.retryAt<=Date.now());
+          const u=new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);u.searchParams.set('audience',MINUTE_AUD);
+          const tr=await fetch(u,{headers:{Authorization:'Bearer '+process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN},redirect:'error',signal:AbortSignal.timeout(8000)});
+          assert.equal(tr.status,200);const token=(await tr.json()).value;
+          assert(await verifyIdentity(token,fetch,Date.now(),null,'minute'),'invalid local identity');
+          assert.equal(JSON.parse(Buffer.from(token.split('.')[0],'base64url')).kid,'38826b17-6a30-5f9b-b169-8beb8202f723','pinned key changed; no activation');
+          const response=await fetch(MINUTE_AUD,{method:'POST',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});
+          const result=await response.json();console.log('MINUTE_START '+JSON.stringify({status:response.status,result}));assert.equal(response.status,200);assert.equal(result.started,true);
+          const after=await read('/status?symbol=BTCUSDT');assert.equal(after.control.minuteRepairId,MINUTE_ID);assert.equal(after.control.mode,'minute');console.log('MINUTE_INITIAL '+JSON.stringify(after));
+          JS
+  verify:
+    needs: start
+    runs-on: ubuntu-latest
+    timeout-minutes: 34
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Observe authoritative candle progress without extra market requests
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {MINUTE_ID} from './edge/collector-pilot.mjs';
+          import {rowsOf} from './qa/persistent-collector.mjs';
+          const root='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev/collector-pilot',symbols=['BTCUSDT','SOLUSDT'];
+          const read=async p=>{const r=await fetch(root+p,{signal:AbortSignal.timeout(10000),redirect:'error'});assert.equal(r.status,200);return r.json()};
+          const seen=Object.fromEntries(symbols.map(s=>[s,new Set()]));let states;
+          for(let i=0;i<34;i++){
+            states=await Promise.all(symbols.map(s=>read('/status?symbol='+s)));
+            for(const st of states){assert.equal(st.control.minuteRepairId,MINUTE_ID);assert(st.control.leaseCalls<=30);if(st.frameAsOf['1m']>=st.control.startedAt)seen[st.symbol].add(st.frameAsOf['1m'])}
+            console.log('MINUTE_OBSERVATION '+JSON.stringify(states.map(st=>({symbol:st.symbol,control:st.control,oneMinute:st.coverage['1m'],stamp:st.frameAsOf['1m']}))));
+            if(!states[0].control.active)break;
+            await new Promise(r=>setTimeout(r,60000));
+          }
+          assert(states.every(st=>!st.control.active),'lease not stopped');
+          const result={};
+          for(const s of symbols){
+            const st=states.find(x=>x.symbol===s),pack=await read('/snapshot?symbol='+s),rows=rowsOf(pack.frames['1m'],'1m',pack.frameAsOf['1m'],5000);
+            const first=+rows[0].time,last=+rows.at(-1).time+60000;
+            result[s]={updates:seen[s].size,first,last,n:rows.length,missing:st.coverage['1m'].missing,stamp:pack.frameAsOf['1m'],start:st.control.startedAt};
+            assert(last===st.coverage['1m'].closedThrough);
+          }
+          console.log('MINUTE_FINAL '+JSON.stringify({result,control:states[0].control}));
+          const ok=states.every(st=>!st.control.lastError)&&Object.values(result).every(r=>r.updates>=10&&r.first<=r.start&&r.last>=r.start+26*60000&&r.missing<=3);
+          if(!ok){console.log('CONFIRMED_MINUTE_CONTINUITY_NOT_PROVEN');process.exitCode=1}
+          else console.log('CONFIRMED_MINUTE_PILOT_OK; authoritative native minute rows, bounded lease, no extra test REST calls');
+          JS
