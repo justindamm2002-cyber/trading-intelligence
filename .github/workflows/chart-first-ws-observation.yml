@@ -2,7 +2,7 @@ name: Chart-first WS observations and aggregation (offline)
 on:
   push:
     branches: [chart-first-worker-integration]
-    paths: ['qa/ws-pilot.mjs','qa/test-ws-pilot.mjs','qa/ws-observation.mjs','qa/test-ws-observation.mjs','.github/workflows/chart-first-ws-observation.yml']
+    paths: ['qa/ws-runtime-worker.mjs','qa/test-ws-runtime.mjs','qa/ws-pilot.mjs','qa/test-ws-pilot.mjs','qa/ws-observation.mjs','qa/test-ws-observation.mjs','.github/workflows/chart-first-ws-observation.yml']
 permissions:
   contents: read
 jobs:
@@ -12,3 +12,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: node --test qa/test-ws-observation.mjs qa/test-ws-pilot.mjs
+      - run: npm install --prefix /tmp/ti-runtime miniflare@4 --no-audit --no-fund
+      - run: node qa/test-ws-runtime.mjs
