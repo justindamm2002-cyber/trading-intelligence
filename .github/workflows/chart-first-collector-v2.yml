@@ -2,7 +2,7 @@ name: Chart-first offline collector v2
 on:
   push:
     branches: [chart-first-worker-integration]
-    paths: ['qa/collector-capture.py','qa/test-collector-capture.py','qa/collector-bundle.py','qa/test-collector-bundle.py','qa/collector-v2.py','qa/test-collector-v2.py','.github/workflows/chart-first-collector-v2.yml']
+    paths: ['qa/legacy-collect.py','qa/test-legacy-collect.py','qa/collector-capture.py','qa/test-collector-capture.py','qa/collector-bundle.py','qa/test-collector-bundle.py','qa/collector-v2.py','qa/test-collector-v2.py','.github/workflows/chart-first-collector-v2.yml']
 permissions:
   contents: read
 jobs:
@@ -14,3 +14,4 @@ jobs:
       - run: python3 qa/test-collector-v2.py
       - run: python3 qa/test-collector-bundle.py
       - run: python3 qa/test-collector-capture.py
+      - run: python3 qa/test-legacy-collect.py
