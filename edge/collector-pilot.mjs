@@ -21,7 +21,7 @@ export async function verifyIdentity(token,fetcher=fetch,now=Date.now(),trustedK
   const [h,p,s]=token.split('.'),head=json(h),c=json(p),sec=Math.floor(now/1000);
   if(head.alg!=='RS256'||typeof head.kid!=='string'||head.kid.length>200||c.iss!==ISS||c.aud!==AUD||c.repository!==REPO||String(c.repository_id)!=='1494881260'||String(c.repository_owner_id)!=='368514105'||c.ref!==REF||c.workflow_ref!==WF||c.event_name!=='push'||c.runner_environment!=='github-hosted'||!Number.isInteger(c.exp)||!Number.isInteger(c.iat)||!Number.isInteger(c.nbf)||c.exp<=sec||c.nbf>sec+30||c.iat>sec+30||sec-c.iat>600||c.exp-c.iat>600)return false;
   let keys=trustedKeys;
-  if(!keys){const r=await fetcher(ISS+'/.well-known/jwks',{redirect:'error',signal:AbortSignal.timeout(6000)});
+  if(!keys){const r=await fetcher(ISS+'/.well-known/jwks',{redirect:'manual',signal:AbortSignal.timeout(6000)});
   if(!r.ok)return false;const text=await r.text();if(text.length>100000)return false;keys=JSON.parse(text).keys}
   const jwk=keys?.find(k=>k.kid===head.kid&&k.kty==='RSA'&&(!k.alg||k.alg==='RS256')&&(!k.use||k.use==='sig'));
   if(!jwk)return false;const key=await crypto.subtle.importKey('jwk',{kty:jwk.kty,n:jwk.n,e:jwk.e,alg:'RS256',ext:true},{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
@@ -59,7 +59,7 @@ export async function pilotResponse(request,env,{fetcher=fetch,clock=Date.now,se
   const seeds=[];for(const s of SYMBOLS){
    const historic=seedReader(new Request('https://'+HOST+'/chart-preview/data/'+s+'.json'));
    if(!historic?.ok)throw Error('historical seed unavailable');seeds.push(await historic.json());
-   const roll=await fetcher('https://raw.githubusercontent.com/'+REPO+'/'+SEED_REF+'/market-rolling/'+s+'.json',{redirect:'error',signal:AbortSignal.timeout(8000)});
+   const roll=await fetcher('https://raw.githubusercontent.com/'+REPO+'/'+SEED_REF+'/market-rolling/'+s+'.json',{redirect:'manual',signal:AbortSignal.timeout(8000)});
    if(!roll.ok)throw Error('rolling seed unavailable');const text=await roll.text();if(text.length>2000000)throw Error('seed too large');seeds.push(JSON.parse(text));
   }
   return stub.fetch('https://internal/start-once',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(seeds)});
