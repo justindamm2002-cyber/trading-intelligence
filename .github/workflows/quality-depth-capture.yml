@@ -1,0 +1,14 @@
+name: One bounded archive depth capture
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/quality-depth-capture.yml']
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: node qa/quality-depth-capture.mjs
