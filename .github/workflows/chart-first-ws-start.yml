@@ -1,0 +1,50 @@
+name: Chart-first central WS pilot (once, no REST)
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/chart-first-ws-start.yml']
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: ti-central-ws-pilot-20261214
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - name: Observe one bounded actual Bitunix WS connection
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {verifyIdentity,WS_AUD,WS_ID} from './edge/collector-pilot.mjs';
+          const root='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev/collector-pilot';
+          const get=async path=>{const r=await fetch(root+path,{signal:AbortSignal.timeout(10000),redirect:'error'});assert.equal(r.status,200);return r.json()};
+          const health=await get('/ws-health');assert.equal(health.pilotId,WS_ID);assert(health.configured&&Date.now()<health.deadline);
+          const rest=await get('/status?symbol=BTCUSDT');assert(rest.control.pilotId);assert.equal(rest.control.leaseUntil,0);assert(rest.control.retryAt<=Date.now());
+          const before=await get('/ws-status');assert.equal(before.control,null,'pilot already used; no second activation');
+          const u=new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);u.searchParams.set('audience',WS_AUD);
+          const tr=await fetch(u,{headers:{Authorization:'Bearer '+process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN},redirect:'error',signal:AbortSignal.timeout(8000)});
+          assert.equal(tr.status,200);const token=(await tr.json()).value;
+          assert(await verifyIdentity(token,fetch,Date.now(),null,'ws'),'local signature verification failed');
+          assert.equal(JSON.parse(Buffer.from(token.split('.')[0],'base64url')).kid,'38826b17-6a30-5f9b-b169-8beb8202f723','pinned key changed; no activation');
+          const start=await fetch(WS_AUD,{method:'POST',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(12000)});const result=await start.json();
+          console.log('WS_START '+JSON.stringify({status:start.status,result}));assert.equal(start.status,200);assert.equal(result.started,true);
+          let end;
+          for(let i=0;i<20;i++){
+            const st=await get('/ws-status');end=st;
+            console.log('WS_OBSERVATION '+JSON.stringify({control:st.control,connected:st.connected,received:st.received,last:st.last,rows:Object.fromEntries(Object.entries(st.observations.rows).map(([s,a])=>[s,a.map(r=>({t:r.t,ts:r.ts,nextObservedAt:r.nextObservedAt,provenance:r.provenance}))]))}));
+            if(!st.control?.active)break;
+            await new Promise(r=>setTimeout(r,20000));
+          }
+          assert(end.control&&!end.control.active,'lease did not terminate');
+          assert(end.control.attempts<=2);assert.equal(end.connected,false);
+          const after=await get('/status?symbol=BTCUSDT');assert.equal(after.control.leaseCalls,rest.control.leaseCalls,'REST pilot must remain unchanged');
+          const counts={};
+          for(const s of ['BTCUSDT','SOLUSDT']){const a=end.observations.rows[s];assert(a.every(r=>r.provenance==='ws-near-close'));counts[s]=a.length;assert(a.every((r,i)=>i===0||r.t>a[i-1].t))}
+          console.log('WS_FINAL '+JSON.stringify({counts,control:end.control,received:end.received,restCallsUnchanged:after.control.leaseCalls}));
+          if(end.control.error||Object.values(counts).some(n=>n<2)){console.log('WS_LIVE_NOT_PROVEN');process.exitCode=1}
+          else console.log('WS_BOUNDED_LIVE_OK provisional observed minutes, no REST, lease stopped');
+          JS
