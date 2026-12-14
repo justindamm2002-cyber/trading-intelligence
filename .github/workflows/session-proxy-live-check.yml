@@ -1,0 +1,15 @@
+name: Session dashboard actual proxy cold start
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/session-proxy-live-check.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --prefix /tmp/ti-session-browser playwright --no-audit --no-fund
+      - run: node qa/session-proxy-live-check.mjs
