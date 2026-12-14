@@ -3,7 +3,7 @@ export const STEPS={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':144000
 export const CAPS={'1m':3002,'5m':2002,'15m':1000,'1h':1000,'4h':1000,'1d':1000,'1w':300};
 export const SYMBOLS=['BTCUSDT','SOLUSDT'];
 export const JOBS=Object.keys(STEPS).flatMap(t=>SYMBOLS.map(s=>s+':'+t));
-export const PERIOD=15000,LEASE=30*60000,MAX_CALLS=120;
+export const PERIOD=15000,LEASE=30*60000,MAX_CALLS=120,MINUTE_PERIOD=60000,MINUTE_MAX_CALLS=30;
 const OFF=345600000,VENUE='bitunix-futures-last',UPSTREAM='https://fapi.bitunix.com/api/v1/futures/market/kline';
 export const cut=(t,now)=>Math.floor((now-(t==='1w'?OFF:0))/STEPS[t])*STEPS[t]+(t==='1w'?OFF:0);
 function num(x){if(x===null||x===undefined||typeof x==='boolean'||x==='')throw Error('missing number');const n=Number(x);if(!Number.isFinite(n))throw Error('bad number');return n}
@@ -27,7 +27,7 @@ export async function fetchFrame(s,t,end,fetcher=fetch,clock=Date.now){
  const q=new URLSearchParams({symbol:s,interval:t,type:'LAST_PRICE',endTime:String(end),limit:'200'});
  const r=await fetcher(UPSTREAM+'?'+q,{redirect:'manual',signal:AbortSignal.timeout(6000),headers:{Accept:'application/json'}});
  const hint=retryMs(r.headers.get('Retry-After'),clock());
- if(r.status===429)throw new RateLimited(hint);
+ if([403,429,503].includes(r.status))throw new RateLimited(hint);
  if(!r.ok)throw Error('HTTP '+r.status);
  const reader=r.body.getReader(),parts=[];let size=0;
  try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>262144){await reader.cancel();throw Error('oversize response')}parts.push(value)}}finally{reader.releaseLock()}
@@ -41,7 +41,7 @@ function state0(){return {schema:1,leaseUntil:0,leaseCalls:0,nextAt:0,retryAt:0,
 export function pick(c,now){
  // Oldest attempted due job first; rotating ties prevents a market starving.
  const due=JOBS.map((j,i)=>{const t=j.split(':')[1],m=c.frames[j];return {j,i,t,end:cut(t,now-2000),m,order:(i-c.cursor+JOBS.length)%JOBS.length}})
- .filter(x=>!x.m||x.m.end<x.end||now-x.m.stamp>=Math.min(STEPS[x.t],4*3600000))
+ .filter(x=>(c.mode!=='minute'||x.t==='1m')&&(!x.m||x.m.end<x.end||now-x.m.stamp>=Math.min(STEPS[x.t],4*3600000)))
  .sort((a,b)=>(a.m?.attempt??0)-(b.m?.attempt??0)||a.order-b.order);
  return due[0]??null;
 }
@@ -53,19 +53,19 @@ export class PersistentCollector{
  async seed(packs,pilot=null){
   const now=this.clock(),entries=[];
   for(const p of packs){
-   if(!SYMBOLS.includes(p.symbol)||p.venue!==VENUE||!['ti-rolling-history-1','ti-history-cache-1'].includes(p.schema)||!Number.isSafeInteger(p.asof)||p.asof>now||p.asof<=0)throw Error('invalid seed');
+   if(!SYMBOLS.includes(p.symbol)||p.venue!==VENUE||!['ti-rolling-history-1','ti-history-cache-1','ti-frame-collection-1'].includes(p.schema)||!Number.isSafeInteger(p.asof)||p.asof>now||p.asof<=0)throw Error('invalid seed');
    for(const [t,f] of Object.entries(p.frames??{})){
-    if(!Object.hasOwn(STEPS,t))throw Error('invalid seed frame');const stamp=t==='1w'?(p.weeklyAsOf??p.asof):p.asof;
+    if(!Object.hasOwn(STEPS,t))throw Error('invalid seed frame');const stamp=p.schema==='ti-frame-collection-1'?p.frameAsOf?.[t]:t==='1w'?(p.weeklyAsOf??p.asof):p.asof;
     if(!Number.isSafeInteger(stamp)||stamp>p.asof||stamp<=0)throw Error('invalid seed provenance');
     entries.push({j:p.symbol+':'+t,t,stamp,rows:rowsOf(f,t,stamp,CAPS[t])});
    }
   }
   return this.storage.transaction(async tx=>{const c=await tx.get('control')??state0();
-   if(pilot){if(c.pilotId)return false;if(now>=pilot.deadline||c.pending||c.retryAt>now)throw Error('pilot unavailable')}
+   if(pilot){if(pilot.mode==='minute'){if(c.minuteRepairId)return false;if(!c.pilotId)throw Error('original pilot required');const ws=await tx.get('ws-control');if(!ws||ws.active||ws.id!=='ti-20261214-ws-3')throw Error('WS predecessor must be stopped')}else if(c.pilotId)return false;if(now>=pilot.deadline||c.pending||c.retryAt>now)throw Error('pilot unavailable')}
    if(c.leaseUntil>now)throw Error('cannot seed active collector');
    for(const {j,t,stamp,rows} of entries){const old=c.frames[j];if(old&&(stamp<=old.stamp||+rows.at(-1).time+STEPS[t]<old.end))continue;
     const prev=await tx.get(frameKey(j))??[],joined=mergeRows(prev,rows,t);await tx.put(frameKey(j),joined);c.frames[j]=meta(joined,stamp,t)}
-   if(pilot){if(JOBS.some(j=>!c.frames[j]))throw Error('incomplete pilot seed');c.pilotId=pilot.id;c.leaseUntil=now+LEASE;c.leaseCalls=0;c.nextAt=now;c.haltOnRateLimit=true;await tx.setAlarm(now)}
+   if(pilot){if(JOBS.some(j=>!c.frames[j]))throw Error('incomplete pilot seed');if(pilot.mode==='minute'){c.minuteRepairId=pilot.id;c.mode='minute';c.period=MINUTE_PERIOD;c.callCap=MINUTE_MAX_CALLS;c.startedAt=now;c.cursor=0;c.lastError=null}else c.pilotId=pilot.id;c.leaseUntil=now+LEASE;c.leaseCalls=0;c.nextAt=now;c.haltOnRateLimit=true;await tx.setAlarm(now)}
    await tx.put('control',c);return true;
   });
  }
@@ -83,14 +83,14 @@ export class PersistentCollector{
    const job=await this.storage.transaction(async tx=>{
     const c=await tx.get('control')??state0();
     if(c.pending){if(now<c.pending.at+15000){await tx.setAlarm(c.pending.at+15000);return null}c.streak=Math.min(5,c.streak+1);c.retryAt=Math.max(c.retryAt,now+600000);c.lastError={job:c.pending.j,at:now,reason:'interrupted request; conservative cooldown'};delete c.pending;await tx.put('control',c)}
-    if(now>=c.leaseUntil||c.leaseCalls>=MAX_CALLS){await tx.deleteAlarm();return null}
+    const period=c.period??PERIOD,cap=c.callCap??MAX_CALLS;if(now>=c.leaseUntil||c.leaseCalls>=cap){await tx.deleteAlarm();return null}
     const next=Math.max(c.nextAt,c.retryAt);
     if(now<next){await tx.setAlarm(Math.min(next,c.leaseUntil));return null}
-    const j=pick(c,now);if(!j){await tx.setAlarm(Math.min(now+PERIOD,c.leaseUntil));return null}
-    c.leaseCalls++;c.cursor=(j.i+1)%JOBS.length;c.nextAt=now+PERIOD;
+    const j=pick(c,now);if(!j){await tx.setAlarm(Math.min(now+period,c.leaseUntil));return null}
+    c.leaseCalls++;c.cursor=(j.i+1)%JOBS.length;c.nextAt=now+period;
     // Do not write a successful stamp until a valid response is committed.
     c.pending={j:j.j,cut:j.end,at:now,leaseUntil:c.leaseUntil};
-    await tx.put('control',c);await tx.setAlarm(Math.min(now+PERIOD,c.leaseUntil));return {...j,leaseUntil:c.leaseUntil};
+    await tx.put('control',c);await tx.setAlarm(Math.min(now+period,c.leaseUntil));return {...j,leaseUntil:c.leaseUntil};
    });
    if(!job)return;
    const [s,t]=job.j.split(':');let result,error;
@@ -105,14 +105,14 @@ export class PersistentCollector{
     }
     delete c.pending;await tx.put('control',c);
     const next=Math.max(wall+1000,c.nextAt,c.retryAt);
-    if(next>=c.leaseUntil||c.leaseCalls>=MAX_CALLS)await tx.deleteAlarm();else await tx.setAlarm(next);
+    if(next>=c.leaseUntil||c.leaseCalls>=(c.callCap??MAX_CALLS))await tx.deleteAlarm();else await tx.setAlarm(next);
    });
   }finally{this.running=false}
  }
  async status(s){
   if(!SYMBOLS.includes(s))throw Error('invalid symbol');const now=this.clock();
   return this.storage.transaction(async tx=>{const c=await tx.get('control')??state0(),frameAsOf={},coverage={};for(const t of Object.keys(STEPS)){const m=c.frames[s+':'+t];if(!m)continue;frameAsOf[t]=m.stamp;coverage[t]={closedThrough:m.end,missing:Math.max(0,(cut(t,now)-m.end)/STEPS[t]),n:m.n}}
-   return {schema:'ti-pilot-status-1',symbol:s,now,frameAsOf,coverage,control:{pilotId:c.pilotId??null,leaseUntil:c.leaseUntil,leaseCalls:c.leaseCalls,retryAt:c.retryAt,lastError:c.lastError,active:now<c.leaseUntil&&c.leaseCalls<MAX_CALLS}};
+   return {schema:'ti-pilot-status-1',symbol:s,now,frameAsOf,coverage,control:{pilotId:c.pilotId??null,leaseUntil:c.leaseUntil,leaseCalls:c.leaseCalls,retryAt:c.retryAt,lastError:c.lastError,active:now<c.leaseUntil&&c.leaseCalls<(c.callCap??MAX_CALLS),minuteRepairId:c.minuteRepairId??null,mode:c.mode??null,startedAt:c.startedAt??null}};
   });
  }
  async snapshot(s){
