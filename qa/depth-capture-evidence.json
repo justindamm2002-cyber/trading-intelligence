@@ -1,0 +1,263 @@
+{
+  "schema": "ti-depth-capture-1",
+  "source": "same-origin Bitunix LAST_PRICE proxy",
+  "run": 49336076900,
+  "job": 151818151226,
+  "sourceCommit": "0b990373c212feb8c1e126f7c877d3906ceeda51",
+  "baseMarketCommit": "96efe93d52e838dd4b3205b06cd9a01a0e8a14ed",
+  "accepted": 1400,
+  "requests": 8,
+  "stop": {
+    "http": 429,
+    "code": 10006,
+    "retryAfter": 30
+  },
+  "pages": [
+    {
+      "symbol": "BTCUSDT",
+      "tf": "1h",
+      "cursor": 1796479200000,
+      "stamp": 1797265968199,
+      "total": 200
+    },
+    {
+      "symbol": "BTCUSDT",
+      "tf": "1h",
+      "cursor": 1795759200000,
+      "stamp": 1797265988913,
+      "total": 200
+    },
+    {
+      "symbol": "SOLUSDT",
+      "tf": "1h",
+      "cursor": 1796479200000,
+      "stamp": 1797266009621,
+      "total": 200
+    },
+    {
+      "symbol": "SOLUSDT",
+      "tf": "1h",
+      "cursor": 1795759200000,
+      "stamp": 1797266030205,
+      "total": 200
+    },
+    {
+      "symbol": "BTCUSDT",
+      "tf": "4h",
+      "cursor": 1794312000000,
+      "stamp": 1797266050913,
+      "total": 200
+    },
+    {
+      "symbol": "BTCUSDT",
+      "tf": "4h",
+      "cursor": 1791432000000,
+      "stamp": 1797266071481,
+      "total": 200
+    },
+    {
+      "symbol": "SOLUSDT",
+      "tf": "4h",
+      "cursor": 1794312000000,
+      "stamp": 1797266092186,
+      "total": 200
+    }
+  ],
+  "audit": {
+    "BTCUSDT": {
+      "1m": {
+        "before": 1940,
+        "after": 1940,
+        "newRows": 0,
+        "asof": "2026-12-14T16:23:56.105Z",
+        "first": "2026-12-13T08:03:00.000Z",
+        "last": "2026-12-14T16:22:00.000Z",
+        "captureStamps": []
+      },
+      "5m": {
+        "before": 828,
+        "after": 828,
+        "newRows": 0,
+        "asof": "2026-12-14T16:23:58.105Z",
+        "first": "2026-12-11T19:20:00.000Z",
+        "last": "2026-12-14T16:15:00.000Z",
+        "captureStamps": []
+      },
+      "15m": {
+        "before": 270,
+        "after": 270,
+        "newRows": 0,
+        "asof": "2026-12-14T16:24:00.105Z",
+        "first": "2026-12-11T20:45:00.000Z",
+        "last": "2026-12-14T16:00:00.000Z",
+        "captureStamps": []
+      },
+      "1h": {
+        "before": 218,
+        "after": 618,
+        "newRows": 400,
+        "asof": "2026-12-14T16:24:02.105Z",
+        "first": "2026-11-18T22:00:00.000Z",
+        "last": "2026-12-14T15:00:00.000Z",
+        "captureStamps": [
+          1797265968199,
+          1797265988913
+        ]
+      },
+      "4h": {
+        "before": 205,
+        "after": 605,
+        "newRows": 400,
+        "asof": "2026-12-14T16:24:04.105Z",
+        "first": "2026-09-04T20:00:00.000Z",
+        "last": "2026-12-14T12:00:00.000Z",
+        "captureStamps": [
+          1797266050913,
+          1797266071481
+        ]
+      },
+      "1d": {
+        "before": 201,
+        "after": 201,
+        "newRows": 0,
+        "asof": "2026-12-14T16:24:06.105Z",
+        "first": "2026-05-27T00:00:00.000Z",
+        "last": "2026-12-13T00:00:00.000Z",
+        "captureStamps": []
+      },
+      "1w": {
+        "before": 200,
+        "after": 200,
+        "newRows": 0,
+        "asof": "2026-12-13T21:44:15.127Z",
+        "first": "2023-02-06T00:00:00.000Z",
+        "last": "2026-11-30T00:00:00.000Z",
+        "captureStamps": []
+      }
+    },
+    "SOLUSDT": {
+      "1m": {
+        "before": 1940,
+        "after": 1940,
+        "newRows": 0,
+        "asof": "2026-12-14T16:23:44.104Z",
+        "first": "2026-12-13T08:03:00.000Z",
+        "last": "2026-12-14T16:22:00.000Z",
+        "captureStamps": []
+      },
+      "5m": {
+        "before": 828,
+        "after": 828,
+        "newRows": 0,
+        "asof": "2026-12-14T16:23:46.105Z",
+        "first": "2026-12-11T19:20:00.000Z",
+        "last": "2026-12-14T16:15:00.000Z",
+        "captureStamps": []
+      },
+      "15m": {
+        "before": 270,
+        "after": 270,
+        "newRows": 0,
+        "asof": "2026-12-14T16:23:48.105Z",
+        "first": "2026-12-11T20:45:00.000Z",
+        "last": "2026-12-14T16:00:00.000Z",
+        "captureStamps": []
+      },
+      "1h": {
+        "before": 218,
+        "after": 618,
+        "newRows": 400,
+        "asof": "2026-12-14T16:23:50.105Z",
+        "first": "2026-11-18T22:00:00.000Z",
+        "last": "2026-12-14T15:00:00.000Z",
+        "captureStamps": [
+          1797266009621,
+          1797266030205
+        ]
+      },
+      "4h": {
+        "before": 205,
+        "after": 405,
+        "newRows": 200,
+        "asof": "2026-12-14T16:23:52.105Z",
+        "first": "2026-10-08T04:00:00.000Z",
+        "last": "2026-12-14T12:00:00.000Z",
+        "captureStamps": [
+          1797266092186
+        ]
+      },
+      "1d": {
+        "before": 201,
+        "after": 201,
+        "newRows": 0,
+        "asof": "2026-12-14T16:23:54.105Z",
+        "first": "2026-05-27T00:00:00.000Z",
+        "last": "2026-12-13T00:00:00.000Z",
+        "captureStamps": []
+      },
+      "1w": {
+        "before": 200,
+        "after": 200,
+        "newRows": 0,
+        "asof": "2026-12-13T21:44:15.127Z",
+        "first": "2023-02-06T00:00:00.000Z",
+        "last": "2026-11-30T00:00:00.000Z",
+        "captureStamps": []
+      }
+    }
+  },
+  "metrics": {
+    "BTCUSDT": {
+      "1h": {
+        "shortN": 218,
+        "longN": 600,
+        "emaShort": 46961.947715007205,
+        "emaLong": 48367.143162876404,
+        "change": 1405.1954478691987,
+        "relativePct": 2.9922001029360157,
+        "atrShort": 382.32477005316383,
+        "atrLong": 382.3248161639709,
+        "majorShort": 14,
+        "majorLong": 29
+      },
+      "4h": {
+        "shortN": 205,
+        "longN": 600,
+        "emaShort": 56210.28587017274,
+        "emaLong": 56994.92073473136,
+        "change": 784.6348645586186,
+        "relativePct": 1.3958919660555846,
+        "atrShort": 848.437445217671,
+        "atrLong": 848.4374695958271,
+        "majorShort": 18,
+        "majorLong": 36
+      }
+    },
+    "SOLUSDT": {
+      "1h": {
+        "shortN": 218,
+        "longN": 600,
+        "emaShort": 58.07014719691218,
+        "emaLong": 59.49358060931007,
+        "change": 1.4234334123978911,
+        "relativePct": 2.4512309355289252,
+        "atrShort": 0.5013352462912095,
+        "atrLong": 0.501335291606282,
+        "majorShort": 21,
+        "majorLong": 37
+      },
+      "4h": {
+        "shortN": 205,
+        "longN": 405,
+        "emaShort": 67.25985835715332,
+        "emaLong": 69.444211271406,
+        "change": 2.1843529142526847,
+        "relativePct": 3.2476323435795207,
+        "atrShort": 1.0982357847555133,
+        "atrLong": 1.0982358669456518,
+        "majorShort": 20,
+        "majorLong": 34
+      }
+    }
+  }
+}
