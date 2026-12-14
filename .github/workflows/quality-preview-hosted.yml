@@ -1,0 +1,24 @@
+name: Quality preview read-only publication
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/quality-preview-hosted.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';import {createHash} from 'node:crypto';import {livePreviewResponse} from './edge/live-preview.mjs';
+          const host='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev',sha=s=>createHash('sha256').update(s).digest('hex');
+          for(const [name,q,expectedVersion] of [['stable','?session=1','session-on-demand-v3-seeded'],['quality','?session=1&quality=1','session-quality-v1-raw']]){
+            const u=host+'/chart-live-preview/'+q,expected=sha(await livePreviewResponse(new Request(u)).text());let match=false;
+            for(let i=0;i<4;i++){const r=await fetch(u,{signal:AbortSignal.timeout(10000),cache:'no-store',redirect:'error'}),actual=sha(await r.text()),version=r.headers.get('X-TI-Preview');match=r.status===200&&version===expectedVersion&&actual===expected;console.log('QUALITY_HOSTED',JSON.stringify({name,attempt:i+1,http:r.status,version,actual,expected,match}));if(match)break;if(i<3)await new Promise(r=>setTimeout(r,15000))}
+            assert(match,name+' publication not confirmed');
+          }
+          console.log('QUALITY_ROUTES_PUBLICATION_OK; zero exchange requests');
+          JS
