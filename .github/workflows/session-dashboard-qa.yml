@@ -14,3 +14,4 @@ jobs:
       - run: node --test qa/test-session-history.mjs
       - run: npm install --prefix /tmp/ti-session-browser playwright --no-audit --no-fund
       - run: node qa/test-session-browser.mjs
+      - run: node qa/test-session-seed-browser.mjs
