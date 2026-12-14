@@ -4,19 +4,25 @@ import {SYMBOLS} from './persistent-collector.mjs';
 export const WS_LEASE=5*60000, HEARTBEAT=15000, MAX_CONNECTIONS=2;
 const URL='https://fapi.bitunix.com/public/';
 export async function connectBitunix(fetcher=fetch){
- const r=await fetcher(URL,{headers:{Upgrade:'websocket'},redirect:'manual',signal:AbortSignal.timeout(8000)});
+ // Bound the handshake without binding the upgraded socket to a permanently scheduled abort signal.
+ let timer,expired=false;
+ const request=Promise.resolve().then(()=>fetcher(URL,{headers:{Upgrade:'websocket'},redirect:'manual'})).then(r=>{
+  if(expired){try{if(r.webSocket){r.webSocket.accept();r.webSocket.close(1000,'late handshake')}}catch{}throw Error('late WebSocket handshake')}
+  return r;
+ });
+ let r;try{r=await Promise.race([request,new Promise((_,reject)=>{timer=setTimeout(()=>{expired=true;reject(Error('WebSocket handshake timeout'))},8000)})])}finally{clearTimeout(timer)}
  if(r.status!==101||!r.webSocket){const e=Error('WebSocket handshake '+r.status);e.httpStatus=r.status;throw e;}
  return r.webSocket;
 }
 export class WsPilot{
- constructor(storage,store,connector=connectBitunix,clock=Date.now){this.storage=storage;this.store=store;this.connector=connector;this.clock=clock;this.socket=null;this.last={};this.received=0;this.closed=false;this.running=false}
+ constructor(storage,store,connector=connectBitunix,clock=Date.now){this.storage=storage;this.store=store;this.connector=connector;this.clock=clock;this.socket=null;this.last={};this.received=0;this.closed=false;this.running=false;this.lastClose=null}
  static async create(storage,connector=connectBitunix,clock=Date.now){return new WsPilot(storage,await ObservationStore.restore(storage),connector,clock)}
- async start(id){
+ async start(id,replaceStopped=null){
   const now=this.clock();const started=await this.storage.transaction(async tx=>{
-   if(await tx.get('ws-control'))return false;
-   await tx.put('ws-control',{id,until:now+WS_LEASE,attempts:0,nextAt:now,active:true,error:null});
+   const previous=await tx.get('ws-control');if(previous&&(previous.active||previous.id!==replaceStopped||previous.id===id))return false;
+   await tx.put('ws-control',{id,until:now+WS_LEASE,attempts:0,nextAt:now,active:true,error:null,lastClose:null});
    await tx.setAlarm(now);return true;
-  });return started;
+  });if(started){this.closed=false;this.received=0;this.lastClose=null}return started;
  }
  closeSocket(){const s=this.socket;this.socket=null;this.store.book.disconnect(this.store.book.generation);this.last={};try{s?.close(1000,'pilot closed')}catch{}}
  async stop(error=null){
@@ -32,7 +38,8 @@ export class WsPilot{
    if(this.closed){await this.stop('runtime closed');return}
    // Persist observed elapsed rows before reconnecting; never promote them to native REST.
    await this.store.checkpoint(now);
-   if(this.socket&&now-this.openedAt>30000&&SYMBOLS.some(s=>now-(this.last[s]??this.openedAt)>30000))this.closeSocket();
+   if(this.lastClose){c.lastClose=this.lastClose;await this.storage.put('ws-control',c)}
+   if(this.socket&&now-this.openedAt>30000&&SYMBOLS.some(s=>now-(this.last[s]??this.openedAt)>30000)){this.lastClose={event:'stale',at:now,ageMs:now-this.openedAt};this.closeSocket()}
    if(this.socket){
     try{this.socket.send(JSON.stringify({op:'ping',ping:Math.floor(now/1000)}))}catch{this.closeSocket()}
    }
@@ -50,12 +57,12 @@ export class WsPilot{
       if(typeof e.data!=='string'||e.data.length>16384)return;
       try{const p=JSON.parse(e.data);if(this.store.book.ingest(p,this.clock(),generation)){this.last[p.symbol]=this.clock();this.received++}}catch{}
      });
-     for(const name of ['close','error'])ws.addEventListener(name,()=>{if(this.socket===ws)this.closeSocket()});
+     for(const name of ['close','error'])ws.addEventListener(name,e=>{if(this.socket===ws){this.lastClose={event:name,code:Number.isInteger(e.code)?e.code:null,reason:String(e.reason??e.message??'').slice(0,120),at:this.clock(),ageMs:this.clock()-this.openedAt};this.closeSocket()}});
      ws.accept();ws.send(JSON.stringify({op:'subscribe',args:SYMBOLS.map(symbol=>({symbol,ch:CHANNEL}))}));
     }catch(e){if(this.socket===ws)this.closeSocket();else try{ws?.close()}catch{}c.error=String(e.message).slice(0,120);await this.storage.put('ws-control',c);if(e.httpStatus===429||e.httpStatus===403){await this.stop(c.error);return}}
    }
    await this.storage.setAlarm(Math.min(this.clock()+HEARTBEAT,c.until));
   }finally{this.running=false}
  }
- async status(){const c=await this.storage.get('ws-control');return {schema:'ti-ws-pilot-1',control:c??null,connected:!!this.socket,received:this.received,last:{...this.last},observations:this.store.book.snapshot()}}
+ async status(){const c=await this.storage.get('ws-control');return {schema:'ti-ws-pilot-1',control:c??null,connected:!!this.socket,received:this.received,last:{...this.last},lastClose:this.lastClose??c?.lastClose??null,observations:this.store.book.snapshot()}}
 }
