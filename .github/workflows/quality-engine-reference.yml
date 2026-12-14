@@ -1,0 +1,14 @@
+name: Independent raw engine geometry and lifecycle reference
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/quality-engine-reference.yml','qa/engine-quality-reference.mjs','qa/test-engine-quality-reference.mjs']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test qa/test-engine-quality-reference.mjs
