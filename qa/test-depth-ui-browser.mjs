@@ -38,7 +38,7 @@ try {
  await p.locator('#focus').click();assert.equal(await p.evaluate(()=>flags.ema200),false);
  await p.locator('#detail').click();assert.equal(await p.evaluate(()=>flags.ema200),false);
  await p.evaluate(()=>{const f=data.frames[tf];data.analysisHistorical=true;draw(f,context(f));if(!$('chartViewNotice').textContent.includes('Keine Live-Signale'))throw Error('missing historical notice');data.analysisHistorical=false;draw(f,context(f))});
- await p.locator('#tabs button[data-tf="15m"]').click();await p.evaluate(()=>{paintCandleClock();if($('candleClock').hidden)throw Error('15m clock hidden');});
+ await p.locator('#tabs button[data-tf="15m"]').click();await p.waitForFunction(()=>!document.getElementById('candleClock').hidden&&/^\d{2}:\d{2}$/.test(document.getElementById('candleClockValue').textContent),null,{timeout:5000});
  await p.locator('#left').click();assert(await p.evaluate(()=>offset>0&&!$('chartViewNotice').hidden&&!$('chart').innerHTML.includes('data-profile-bin')));
  await p.locator('#reset').click();assert.equal(await p.evaluate(()=>offset),0);
  await p.locator('#navChart').click();assert(await p.locator('#chart').isVisible());
