@@ -3,8 +3,8 @@ import {createRequire} from 'node:module';
 import {livePreviewResponse} from '../edge/live-preview.mjs';
 const {chromium}=createRequire(import.meta.url)('/tmp/ti-session-browser/node_modules/playwright');
 const host='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev',url=host+'/chart-live-preview/?session=1';
-const res=livePreviewResponse(new Request(url));assert.equal(res.headers.get('X-TI-Preview'),'session-on-demand-v1');
-const original=await res.text(),html=original.replace('createSessionHistory({storage:sessionStorageRef})','createSessionHistory({storage:sessionStorageRef,spacing:5})');
+const res=livePreviewResponse(new Request(url));assert.equal(res.headers.get('X-TI-Preview'),'session-on-demand-v2-proxy');
+const original=await res.text(),html=original.replace("createSessionHistory({storage:sessionStorageRef,endpoint:location.origin+'/kline'})","createSessionHistory({storage:sessionStorageRef,endpoint:location.origin+'/kline',spacing:5})");
 assert.notEqual(original,html,'test clock pacing override not applied');
 const old=livePreviewResponse(new Request(host+'/chart-live-preview/?central=1'));assert.equal(old.headers.get('X-TI-Preview'),'live-central-reconcile-test9');
 const step={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000,'1w':604800000};
@@ -16,7 +16,7 @@ try{
  p.on('pageerror',e=>errors.push(e.message));
  await p.routeWebSocket('wss://fapi.bitunix.com/public/',ws=>{ws.onMessage(msg=>{try{const m=JSON.parse(msg);if(m.op==='subscribe'){const s=m.args[0].symbol;ws.send(JSON.stringify({symbol:s,ch:'market_kline_1min',ts:Date.now(),data:{o:s==='BTCUSDT'?'90000':'60',h:s==='BTCUSDT'?'90001':'61',l:s==='BTCUSDT'?'89999':'59',c:s==='BTCUSDT'?'90000':'60',v:'100'}}))}}catch{}})});
  await p.route('**/*',async r=>{const u=new URL(r.request().url());if(u.origin===host&&u.pathname==='/chart-live-preview/')return r.fulfill({status:200,contentType:'text/html',body:html});
-  if(u.origin==='https://fapi.bitunix.com'&&u.pathname==='/api/v1/futures/market/kline'){const s=u.searchParams.get('symbol'),t=u.searchParams.get('interval'),end=+u.searchParams.get('endTime'),d=step[t];assert(d);calls.push({s,t,end});const base=s==='BTCUSDT'?90000:60;const data=Array.from({length:200},(_,i)=>{const time=end-(200-i)*d,k=Math.floor(time/d)%29,v=base*(1+0.0002*k);return {symbol:s,type:'LAST_PRICE',time,open:String(v),close:String(v+base*0.0001),high:String(v+base*0.0004),low:String(v-base*0.0004),baseVol:'1.01',quoteVol:String(v*1.01)}});return r.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({code:0,data})})}
+  if(u.origin===host&&u.pathname==='/kline'){const s=u.searchParams.get('symbol'),t=u.searchParams.get('interval'),end=+u.searchParams.get('endTime'),d=step[t];assert(d);calls.push({s,t,end});const base=s==='BTCUSDT'?90000:60;const data=Array.from({length:200},(_,i)=>{const time=end-(200-i)*d,k=Math.floor(time/d)%29,v=base*(1+0.0002*k);return {symbol:s,type:'LAST_PRICE',time,open:String(v),close:String(v+base*0.0001),high:String(v+base*0.0004),low:String(v-base*0.0004),baseVol:'1.01',quoteVol:String(v*1.01)}});return r.fulfill({status:200,contentType:'application/json',headers:{'X-TI-Kline-AsOf':String(Date.now())},body:JSON.stringify({code:0,data})})}
   if(u.origin===host&&u.pathname.includes('annotations-'))return r.fulfill({status:404,body:''});
   if(u.origin===host&&u.pathname.endsWith('favicon.ico'))return r.fulfill({status:404,body:''});
   unexpected.push(u.href);return r.abort()});
