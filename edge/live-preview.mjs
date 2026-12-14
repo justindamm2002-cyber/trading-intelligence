@@ -1,3 +1,4 @@
+import {qualityHtml} from './quality-preview.mjs';
 import {sessionSeeds} from './session-seed.mjs';
 // Isolated live candidate, uses existing public cache + direct WebSocket. Historical route untouched.
 const HOST='chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev';
@@ -9,6 +10,6 @@ export function livePreviewResponse(request){
  if(request.method!=='GET')return new Response('Read-only GET',{status:405,headers});
  if(u.pathname==='/chart-live-preview')return new Response(null,{status:302,headers:{...headers,Location:'/chart-live-preview/'}});
  const seed=u.pathname.match(/^\/chart-live-preview\/seed\/(BTCUSDT|SOLUSDT)\.json$/);if(seed)return new Response(sessionSeeds[seed[1]],{headers:{...headers,'Content-Type':'application/json; charset=utf-8','X-TI-Preview':'session-archived-seed-v1'}});
- if(u.pathname==='/chart-live-preview/'){const session=u.searchParams.get('session')==='1';return new Response(session?sessionHtml:html,{headers:{...headers,...(session?{'X-TI-Preview':'session-on-demand-v3-seeded'}:{}),'Content-Type':'text/html; charset=utf-8'}});}
+ if(u.pathname==='/chart-live-preview/'){const session=u.searchParams.get('session')==='1',quality=session&&u.searchParams.get('quality')==='1';return new Response(quality?qualityHtml:session?sessionHtml:html,{headers:{...headers,...(quality?{'X-TI-Preview':'session-quality-v1-raw'}:session?{'X-TI-Preview':'session-on-demand-v3-seeded'}:{}),'Content-Type':'text/html; charset=utf-8'}});}
  return new Response('Not found',{status:404,headers});
 }
