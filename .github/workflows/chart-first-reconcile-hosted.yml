@@ -1,0 +1,40 @@
+name: Chart-first actual WS REST reconciliation (read-only)
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/chart-first-reconcile-hosted.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {compareNative} from './qa/ws-observation.mjs';
+          import {rowsOf,STEPS} from './qa/persistent-collector.mjs';
+          const host='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev';
+          const read=async u=>{const r=await fetch(u,{signal:AbortSignal.timeout(12000),redirect:'error'});assert(r.ok,'HTTP '+r.status);return r.json()};
+          const st=await read(host+'/collector-pilot/ws-status');
+          assert.equal(st.control.id,'ti-20261214-ws-3');assert.equal(st.control.active,false);assert.equal(st.connected,false);
+          const base='https://raw.githubusercontent.com/justindamm2002-cyber/trading-intelligence/f20a26179106ed837846bfa132d07022362f89d6/';
+          const bundle=await read(base+'market-collection/state.json');
+          assert.equal(bundle.lastCycle.accepted,12);
+          const start=Math.ceil(st.control.startedAt/60000)*60000;
+          for(const s of ['BTCUSDT','SOLUSDT']){
+            const p=bundle.markets[s],rolling=await read(base+'market-rolling/'+s+'.json');
+            const rest=rowsOf(p.frames['1m'],'1m',p.frameAsOf['1m'],5000);
+            const roll=rowsOf(rolling.frames['1m'],'1m',rolling.asof,5000);
+            assert.equal(roll.length,1510);
+            const a=st.observations.rows[s].filter(r=>r.t>=start);
+            const cmp=compareNative(a,rest);
+            const missing=[];for(let t=start;t+60000<=st.control.stoppedAt;t+=60000)if(!a.some(r=>r.t===t))missing.push(t);
+            const m=new Set(rest.map(r=>+r.time));assert(missing.every(t=>m.has(t)));assert.equal(cmp.count,a.length);
+            const stamps={};for(const [t,f] of Object.entries(p.frames)){const rows=rowsOf(f,t,p.frameAsOf[t],5000);stamps[t]={n:rows.length,end:+rows.at(-1).time+STEPS[t],verifiedAt:p.frameAsOf[t]}}
+            console.log('ACTUAL_RECONCILIATION '+JSON.stringify({s,observed:a.length,missing,allGapsCoveredByREST:true,cmp,stamps,rolling1m:roll.length}));
+          }
+          console.log('RECONCILIATION_READ_ONLY_OK; no upstream requests; observations remain provisional');
+          JS
