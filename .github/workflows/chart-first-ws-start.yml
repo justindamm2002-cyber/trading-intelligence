@@ -12,19 +12,21 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 7
+    timeout-minutes: 34
     steps:
       - uses: actions/checkout@v4
-      - name: Observe one bounded actual Bitunix WS connection
+      - name: Verify 30-minute continuous stream and compare existing published REST candles
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import {verifyIdentity,WS_AUD,WS_ID} from './edge/collector-pilot.mjs';
+          import {compareNative} from './qa/ws-observation.mjs';
+          import {rowsOf} from './qa/persistent-collector.mjs';
           const root='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev/collector-pilot';
           const get=async path=>{const r=await fetch(root+path,{signal:AbortSignal.timeout(10000),redirect:'error'});assert.equal(r.status,200);return r.json()};
           const health=await get('/ws-health');assert.equal(health.pilotId,WS_ID);assert(health.configured&&Date.now()<health.deadline);
           const rest=await get('/status?symbol=BTCUSDT');assert(rest.control.pilotId);assert.equal(rest.control.leaseUntil,0);assert(rest.control.retryAt<=Date.now());
-          const before=await get('/ws-status');assert.equal(before.control?.id,'ti-20261214-ws-1');assert.equal(before.control.active,false,'prior pilot must be stopped');
+          const before=await get('/ws-status');assert.equal(before.control?.id,'ti-20261214-ws-2');assert.equal(before.control.active,false,'prior pilot must be stopped');
           const u=new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);u.searchParams.set('audience',WS_AUD);
           const tr=await fetch(u,{headers:{Authorization:'Bearer '+process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN},redirect:'error',signal:AbortSignal.timeout(8000)});
           assert.equal(tr.status,200);const token=(await tr.json()).value;
@@ -33,18 +35,38 @@ jobs:
           const start=await fetch(WS_AUD,{method:'POST',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(12000)});const result=await start.json();const startedAt=Date.now();
           console.log('WS_START '+JSON.stringify({status:start.status,result}));assert.equal(start.status,200);assert.equal(result.started,true);
           let end;
-          for(let i=0;i<20;i++){
+          for(let i=0;i<33;i++){
             const st=await get('/ws-status');end=st;
-            console.log('WS_OBSERVATION '+JSON.stringify({control:st.control,connected:st.connected,received:st.received,last:st.last,lastClose:st.lastClose,rows:Object.fromEntries(Object.entries(st.observations.rows).map(([s,a])=>[s,a.map(r=>({t:r.t,ts:r.ts,nextObservedAt:r.nextObservedAt,provenance:r.provenance}))]))}));
+            console.log('WS_OBSERVATION '+JSON.stringify({control:st.control,connected:st.connected,received:st.received,last:st.last,lastClose:st.lastClose,counts:Object.fromEntries(Object.entries(st.observations.rows).map(([s,a])=>[s,a.filter(r=>r.t>=Math.ceil(startedAt/60000)*60000).length]))}));
             if(!st.control?.active)break;
-            await new Promise(r=>setTimeout(r,20000));
+            await new Promise(r=>setTimeout(r,60000));
           }
           assert(end.control&&!end.control.active,'lease did not terminate');
-          assert(end.control.attempts<=2);assert.equal(end.connected,false);
+          assert(end.control.attempts<=3);assert.equal(end.connected,false);
           const after=await get('/status?symbol=BTCUSDT');assert.equal(after.control.leaseCalls,rest.control.leaseCalls,'REST pilot must remain unchanged');
           const counts={};
           for(const s of ['BTCUSDT','SOLUSDT']){const a=end.observations.rows[s].filter(r=>r.t>=Math.ceil(startedAt/60000)*60000);assert(a.every(r=>r.provenance==='ws-near-close'));counts[s]=a.length;assert(a.every((r,i)=>i===0||r.t===a[i-1].t+60000),'new observation gaps')}
           console.log('WS_FINAL '+JSON.stringify({counts,control:end.control,received:end.received,lastClose:end.lastClose,restCallsUnchanged:after.control.leaseCalls}));
-          if(end.control.error||Object.values(counts).some(n=>n<3)){console.log('WS_LIVE_NOT_PROVEN');process.exitCode=1}
-          else console.log('WS_BOUNDED_LIVE_OK provisional observed minutes, no REST, lease stopped');
+          const streamOK=!end.control.error&&Object.values(counts).every(n=>n>=28)&&end.control.stoppedAt>=end.control.until;
+          console.log(streamOK?'WS_30MIN_OK':'WS_30MIN_NOT_PROVEN');
+          // Compare only with independently published ordinary REST captures. Never query the exchange here.
+          const rootCache='https://raw.githubusercontent.com/justindamm2002-cyber/trading-intelligence/market-data/';
+          const published=async path=>{try{const r=await fetch(rootCache+path+'?t='+Date.now(),{signal:AbortSignal.timeout(10000),redirect:'error'});if(!r.ok)return null;return await r.json()}catch{return null}};
+          const bundle=await published('market-collection/state.json');
+          const results={};
+          for(const s of ['BTCUSDT','SOLUSDT']){
+            const candidates=[await published('market-rolling/'+s+'.json'),await published('market-depth/'+s+'.json'),bundle?.markets?.[s]].filter(Boolean);
+            const best=new Map();
+            for(const p of candidates){
+              if(p.symbol!==s||p.venue!=='bitunix-futures-last'||!['ti-rolling-history-1','ti-history-cache-1','ti-frame-collection-1'].includes(p.schema))continue;
+              const stamp=p.frameAsOf?.['1m']??p.asof;
+              if(!Number.isSafeInteger(stamp)||stamp<=0||stamp>Date.now())continue;
+              try{for(const r of rowsOf(p.frames['1m'],'1m',stamp,5000)){const t=+r.time;if(!best.has(t)||best.get(t).stamp<stamp)best.set(t,{r,stamp})}}catch(e){console.log('CACHE_REJECTED',s,e.message)}
+            }
+            const observed=end.observations.rows[s].filter(r=>r.t>=Math.ceil(startedAt/60000)*60000);
+            results[s]=compareNative(observed,[...best.values()].map(x=>x.r));
+          }
+          console.log('REST_RECONCILIATION '+JSON.stringify(results));
+          if(!streamOK||Object.values(results).some(r=>r.count===0)){console.log('FULL_ACCEPTANCE_NOT_PROVEN');process.exitCode=1}
+          else console.log('REST_OVERLAP_MEASURED: discrepancies are provisional, authoritative REST remains separate');
           JS
