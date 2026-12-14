@@ -1,0 +1,61 @@
+// Bounded central WebSocket transport candidate. No production import, no REST.
+import {ObservationStore,CHANNEL} from './ws-observation.mjs';
+import {SYMBOLS} from './persistent-collector.mjs';
+export const WS_LEASE=5*60000, HEARTBEAT=15000, MAX_CONNECTIONS=2;
+const URL='https://fapi.bitunix.com/public/';
+export async function connectBitunix(fetcher=fetch){
+ const r=await fetcher(URL,{headers:{Upgrade:'websocket'},redirect:'manual',signal:AbortSignal.timeout(8000)});
+ if(r.status!==101||!r.webSocket)throw Error('WebSocket handshake '+r.status);
+ return r.webSocket;
+}
+export class WsPilot{
+ constructor(storage,store,connector=connectBitunix,clock=Date.now){this.storage=storage;this.store=store;this.connector=connector;this.clock=clock;this.socket=null;this.last={};this.received=0;this.closed=false;this.running=false}
+ static async create(storage,connector=connectBitunix,clock=Date.now){return new WsPilot(storage,await ObservationStore.restore(storage),connector,clock)}
+ async start(id){
+  const now=this.clock();const started=await this.storage.transaction(async tx=>{
+   if(await tx.get('ws-control'))return false;
+   await tx.put('ws-control',{id,until:now+WS_LEASE,attempts:0,nextAt:now,active:true,error:null});
+   await tx.setAlarm(now);return true;
+  });return started;
+ }
+ closeSocket(){const s=this.socket;this.socket=null;this.store.book.disconnect(this.store.book.generation);this.last={};try{s?.close(1000,'pilot closed')}catch{}}
+ async stop(error=null){
+  this.closed=true;this.closeSocket();
+  await this.store.checkpoint(this.clock(),true);
+  await this.storage.transaction(async tx=>{const c=await tx.get('ws-control');if(c){c.active=false;c.error=error??c.error;await tx.put('ws-control',c)}await tx.deleteAlarm()});
+ }
+ async alarm(){
+  if(this.running)return;this.running=true;
+  try{
+   const now=this.clock(),c=await this.storage.get('ws-control');
+   if(!c?.active||now>=c.until){if(c?.active)await this.stop();else await this.storage.deleteAlarm();return}
+   if(this.closed){await this.stop('runtime closed');return}
+   // Persist observed elapsed rows before reconnecting; never promote them to native REST.
+   await this.store.checkpoint(now);
+   if(this.socket&&now-this.openedAt>30000&&SYMBOLS.some(s=>now-(this.last[s]??this.openedAt)>30000))this.closeSocket();
+   if(this.socket){
+    try{this.socket.send(JSON.stringify({op:'ping',ping:Math.floor(now/1000)}))}catch{this.closeSocket()}
+   }
+   if(!this.socket){
+    if(c.attempts>=MAX_CONNECTIONS){await this.stop('connection budget exhausted');return}
+    if(now<c.nextAt){await this.storage.setAlarm(Math.min(c.nextAt,c.until));return}
+    // Reserve connection attempt before outbound operation, including after runtime eviction.
+    c.attempts++;c.nextAt=now+30000;await this.storage.put('ws-control',c);await this.storage.setAlarm(Math.min(now+HEARTBEAT,c.until));
+    let ws;
+    try{
+     ws=await this.connector();if(this.clock()>=c.until||this.closed){try{ws.close()}catch{}await this.stop();return}
+     this.socket=ws;this.openedAt=this.clock();const generation=this.store.book.connect();
+     ws.addEventListener('message',e=>{
+      if(this.socket!==ws||this.clock()>=c.until)return;
+      if(typeof e.data!=='string'||e.data.length>16384)return;
+      try{const p=JSON.parse(e.data);if(this.store.book.ingest(p,this.clock(),generation)){this.last[p.symbol]=this.clock();this.received++}}catch{}
+     });
+     for(const name of ['close','error'])ws.addEventListener(name,()=>{if(this.socket===ws)this.closeSocket()});
+     ws.accept();ws.send(JSON.stringify({op:'subscribe',args:SYMBOLS.map(symbol=>({symbol,ch:CHANNEL}))}));
+    }catch(e){if(this.socket===ws)this.closeSocket();else try{ws?.close()}catch{}c.error=String(e.message).slice(0,120);await this.storage.put('ws-control',c)}
+   }
+   await this.storage.setAlarm(Math.min(this.clock()+HEARTBEAT,c.until));
+  }finally{this.running=false}
+ }
+ async status(){const c=await this.storage.get('ws-control');return {schema:'ti-ws-pilot-1',control:c??null,connected:!!this.socket,received:this.received,last:{...this.last},observations:this.store.book.snapshot()}}
+}
