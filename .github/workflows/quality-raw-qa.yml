@@ -1,0 +1,17 @@
+name: Isolated quality raw data and mobile regression
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/quality-raw-qa.yml','qa/test-quality-raw.mjs','qa/test-quality-browser.mjs']
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test qa/test-quality-raw.mjs qa/test-session-history.mjs
+      - run: npm install --prefix /tmp/ti-session-browser playwright --no-audit --no-fund
+      - run: node qa/test-quality-browser.mjs
+      - run: node qa/test-session-seed-browser.mjs

@@ -21,7 +21,7 @@ export function createTradeAudit({clock=Date.now,maxMinutes=32,maxDuration=30*60
   return count;
  }
  function compare(rows,now=clock()){
-  if(stopped||!Array.isArray(rows))return summary();
+  if(now-started>=maxDuration)stop();if(stopped||!Array.isArray(rows))return summary();
   for(const r of rows){
    const t=r.t??Number(r.time),b=windows.get(t),high=r.reportedHigh??r.h??Number(r.high),low=r.reportedLow??r.l??Number(r.low);
    if(!b||t<started||t+60000>now||!Number.isFinite(high)||!Number.isFinite(low)||high<low)continue;
