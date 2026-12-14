@@ -5,7 +5,7 @@ export const WS_LEASE=5*60000, HEARTBEAT=15000, MAX_CONNECTIONS=2;
 const URL='https://fapi.bitunix.com/public/';
 export async function connectBitunix(fetcher=fetch){
  const r=await fetcher(URL,{headers:{Upgrade:'websocket'},redirect:'manual',signal:AbortSignal.timeout(8000)});
- if(r.status!==101||!r.webSocket)throw Error('WebSocket handshake '+r.status);
+ if(r.status!==101||!r.webSocket){const e=Error('WebSocket handshake '+r.status);e.httpStatus=r.status;throw e;}
  return r.webSocket;
 }
 export class WsPilot{
@@ -52,7 +52,7 @@ export class WsPilot{
      });
      for(const name of ['close','error'])ws.addEventListener(name,()=>{if(this.socket===ws)this.closeSocket()});
      ws.accept();ws.send(JSON.stringify({op:'subscribe',args:SYMBOLS.map(symbol=>({symbol,ch:CHANNEL}))}));
-    }catch(e){if(this.socket===ws)this.closeSocket();else try{ws?.close()}catch{}c.error=String(e.message).slice(0,120);await this.storage.put('ws-control',c)}
+    }catch(e){if(this.socket===ws)this.closeSocket();else try{ws?.close()}catch{}c.error=String(e.message).slice(0,120);await this.storage.put('ws-control',c);if(e.httpStatus===429||e.httpStatus===403){await this.stop(c.error);return}}
    }
    await this.storage.setAlarm(Math.min(this.clock()+HEARTBEAT,c.until));
   }finally{this.running=false}
