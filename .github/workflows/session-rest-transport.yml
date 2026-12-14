@@ -1,0 +1,31 @@
+name: Session REST transport decisive diagnosis
+on:
+  push:
+    branches: [chart-first-worker-integration]
+    paths: ['.github/workflows/session-rest-transport.yml']
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Compare one direct Origin request and one existing proxy request, no retries
+        run: |
+          node --input-type=module <<'JS'
+          const host='https://chart-first-worker-integration-trading-intelligence-history.justindamm2002.workers.dev';
+          const q=new URLSearchParams({symbol:'SOLUSDT',interval:'1m',type:'LAST_PRICE',endTime:String(Math.floor((Date.now()-2000)/60000)*60000),limit:'200'});
+          async function one(name,url,headers){
+            try{
+              const r=await fetch(url,{headers,signal:AbortSignal.timeout(10000),redirect:'manual',cache:'no-store'});
+              const text=await r.text();let p;try{p=JSON.parse(text)}catch{}
+              const info={http:r.status,cors:r.headers.get('access-control-allow-origin'),retryAfter:r.headers.get('retry-after'),stamp:r.headers.get('x-ti-kline-asof'),code:p?.code,n:p?.data?.length??0,detail:p?.error??p?.detail??p?.stage??null};
+              console.log(name,JSON.stringify(info));return info;
+            }catch(e){const info={error:e.name+': '+e.message,cause:e.cause?.code??null};console.log(name,JSON.stringify(info));return info}
+          }
+          const direct=await one('SESSION_DIRECT_ORIGIN','https://fapi.bitunix.com/api/v1/futures/market/kline?'+q,{Origin:host,Accept:'application/json'});
+          if([403,429,503].includes(direct.http)||[10005,10006].includes(direct.code)){console.log('SESSION_STOP_UPSTREAM_RESTRICTION');process.exit(0)}
+          if(direct.http===200&&direct.code===0&&(direct.cors==='*'||direct.cors===host)){console.log('SESSION_DIRECT_HEADERS_ALLOW_ORIGIN; browser-only transport failure not explained');process.exit(0)}
+          const proxy=await one('SESSION_EXISTING_PROXY',host+'/kline?'+q,{Origin:host,Accept:'application/json','Sec-Fetch-Site':'same-origin'});
+          console.log(proxy.http===200&&proxy.code===0&&proxy.n>=180?'SESSION_PROXY_SINGLE_PAGE_OK':'SESSION_PROXY_NOT_PROVEN');
+          JS
