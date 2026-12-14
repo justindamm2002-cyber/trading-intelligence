@@ -1,8 +1,5 @@
 name: Bitunix optional deep history cache
 on:
-  push:
-    branches: [main, livebridge-06-cache-depth]
-    paths: ['qa/deep-cache.py','.github/workflows/deep-history-cache.yml']
   schedule:
     - cron: '23 * * * *'
   workflow_dispatch:
@@ -21,9 +18,25 @@ jobs:
         with:
           ref: market-data
           path: market-output
+      - name: Respect persisted shared collector cooldown
+        id: cooldown
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json,pathlib,time
+          p=pathlib.Path('market-output/market-collection/state.json')
+          blocked=False
+          if p.exists():
+              b=json.loads(p.read_text())
+              if b.get('schema')!='ti-collection-bundle-1':raise ValueError('invalid collector control')
+              retry=b['control']['retryAt']
+              if not isinstance(retry,int) or retry<0:raise ValueError('invalid retryAt')
+              blocked=retry>int(time.time()*1000)
+          print('blocked='+str(blocked).lower())
+          PY
       - run: python qa/deep-cache.py market-output/market-depth
+        if: steps.cooldown.outputs.blocked == 'false'
       - name: Publish only from main
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && steps.cooldown.outputs.blocked == 'false'
         working-directory: market-output
         run: |
           git config user.name "github-actions[bot]"
