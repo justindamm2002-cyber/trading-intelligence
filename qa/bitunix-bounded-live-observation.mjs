@@ -31,7 +31,7 @@ try{
   const raw=JSON.parse(body);if(raw.code!==0){report.rest.push({symbol:s,code:raw.code});report.stop='REST nonzero code; no retry';break;}
   if(!Number.isSafeInteger(stamp)||stamp<closeAt||!Array.isArray(raw.data)||raw.data.length>2){report.stop='REST source stamp or shape invalid';break;}
   const rr=raw.data.find(v=>Number(v.time)===openAt),previous=raw.data.find(v=>Number(v.time)===openAt-step);if(!rr){report.stop='closed minute absent';break;}
-  const rows=TI.decode(raw,step,stamp,2),row=rows.find(v=>v.t===openAt),audit=TI.reconcile([row],stream.get(s),step),v=trades[s],hi=+rr.high,lo=+rr.low;
+  const rows=TI.olderPage(raw,step,closeAt),row=rows.find(v=>v.t===openAt),audit=TI.reconcile([row],stream.get(s),step),v=trades[s],hi=+rr.high,lo=+rr.low;
   report.rest.push({symbol:s,status:res.status,stamp,raw:rr,previousClose:previous?.close??null,audit,observedTradeSpanWithinRest:v.count?lo<=v.lo&&hi>=v.hi:null,tradeCompleteness:false});
  }
 }catch(e){report.stop=String(e).slice(0,300);}finally{try{ws?.close()}catch{}}
